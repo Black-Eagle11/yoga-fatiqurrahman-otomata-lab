@@ -1,0 +1,58 @@
+[
+  [
+    "LogReg",
+    {
+      "test_accuracy": 0.9166666666666666,
+      "test_precision": 0.96,
+      "test_recall": 0.8571428571428571,
+      "test_f1": 0.9056603773584906,
+      "test_balanced_acc": 0.9129464285714286,
+      "test_roc_auc": 0.9486607142857143,
+      "test_pr_auc": 0.9544711069787883,
+      "test_brier": 0.09229486174964739,
+      "test_mcc": 0.8357448101873575
+    }
+  ],
+  [
+    "SVC",
+    {
+      "test_accuracy": 0.8833333333333333,
+      "test_precision": 0.92,
+      "test_recall": 0.8214285714285714,
+      "test_f1": 0.8679245283018868,
+      "test_balanced_acc": 0.8794642857142857,
+      "test_roc_auc": 0.9285714285714286,
+      "test_pr_auc": 0.9408553493195277,
+      "test_brier": 0.10994613014172802,
+      "test_mcc": 0.7679817174694635
+    }
+  ],
+  [
+    "RF",
+    {
+      "test_accuracy": 0.85,
+      "test_precision": 0.9523809523809523,
+      "test_recall": 0.7142857142857143,
+      "test_f1": 0.8163265306122449,
+      "test_balanced_acc": 0.8415178571428572,
+      "test_roc_auc": 0.9285714285714286,
+      "test_pr_auc": 0.9289661712809832,
+      "test_brier": 0.11931259259259258,
+      "test_mcc": 0.7144230637176704
+    }
+  ],
+  [
+    "GB",
+    {
+      "test_accuracy": 0.8166666666666667,
+      "test_precision": 0.84,
+      "test_recall": 0.75,
+      "test_f1": 0.7924528301886793,
+      "test_balanced_acc": 0.8125,
+      "test_roc_auc": 0.9162946428571428,
+      "test_pr_auc": 0.9182960286310784,
+      "test_brier": 0.11944865755024557,
+      "test_mcc": 0.6324555320336759
+    }
+  ]
+]
