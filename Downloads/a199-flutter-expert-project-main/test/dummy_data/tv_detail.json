@@ -1,0 +1,43 @@
+{
+  "adult": false,
+  "backdrop_path": "/path.jpg",
+  "genres": [
+    {
+      "id": 1,
+      "name": "Action"
+    }
+  ],
+  "homepage": "https://google.com",
+  "id": 1,
+  "in_production": false,
+  "languages": ["en", "de", "es"],
+  "name": "Title",
+  "number_of_episodes": 10,
+  "number_of_seasons": 1,
+  "origin_country": ["US"],
+  "original_language": "en",
+  "original_name": "Original Title",
+  "overview": "Overview",
+  "popularity": 1.0,
+  "poster_path": "/path.jpg",
+  "first_air_date": "2020-05-05",
+  "last_air_date": "2020-06-06",
+  "status": "Status",
+  "tagline": "Tagline",
+  "type": "Scripted",
+  "vote_average": 1.0,
+  "vote_count": 1,
+  "episode_run_time": [60],
+  "seasons": [
+    {
+      "id": 101,
+      "name": "Season 1",
+      "overview": "Season overview",
+      "poster_path": "/season.jpg",
+      "season_number": 1,
+      "air_date": "2020-05-05",
+      "episode_count": 10,
+      "episodes": []
+    }
+  ]
+}
