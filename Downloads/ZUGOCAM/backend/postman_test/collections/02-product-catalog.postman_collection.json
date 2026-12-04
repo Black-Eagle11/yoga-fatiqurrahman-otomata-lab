@@ -1,0 +1,1129 @@
+{
+  "info": {
+    "_postman_id": "8de4a512-2d90-4b76-9b19-02-product-catalog",
+    "name": "02 - ZUGOCAM Product Catalog (Revised)",
+    "description": "Koleksi pengujian API katalog produk ZUGOCAM. Mencakup katalog publik, kategori publik, pencarian, bootstrap akun administrator QA, autentikasi cookie, administrasi kategori dan produk, validasi, upload gambar, serta cleanup data uji.\n\nPERSIAPAN PERTAMA KALI:\n1. Gunakan environment ZUGOCAM-Local dengan baseUrl http://127.0.0.1:8080.\n2. Isi adminEmail dengan zugocam.qa.admin@example.test (atau email QA lain yang belum terdaftar).\n3. Isi adminPassword dengan password kuat yang kamu tentukan sendiri (minimal 8 karakter).\n4. Jalankan HANYA request 00 - Register QA Admin (run sekali) terlebih dahulu.\n5. Setelah registrasi sukses, ubah role akun tersebut menjadi ADMIN melalui SQL di deskripsi request setup.\n6. Bersihkan cookie zugocam_token di Postman, lalu jalankan seluruh collection.\n\nUPLOAD GAMBAR:\nSediakan file JPEG/PNG/WebP/AVIF di backend/postman_test/fixtures/kamera.jpg atau ubah nilai src pada request upload ke path absolut file milikmu.\n\nCATATAN:\n- Autentikasi memakai cookie HttpOnly zugocam_token, bukan Bearer Token.\n- Cookie dikelola otomatis oleh Postman/Newman. Bersihkan cookie sebelum menjalankan seluruh collection agar tes akses tanpa sesi valid.\n- Upload memakai multipart/form-data dengan field file; jangan menetapkan Content-Type secara manual.\n- Produk dan kategori uji dinonaktifkan dengan soft delete pada bagian cleanup; tidak dihapus permanen.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!pm.environment.get(\"baseUrl\")) { throw new Error(\"Environment ZUGOCAM-Local belum memiliki baseUrl.\"); }"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test(\"Response time di bawah 15 detik\", function () { pm.expect(pm.response.responseTime).to.be.below(15000); });"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "qaCategoryId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "qaCategorySlug",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "qaProductId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "qaProductSlug",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "qaProductSku",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "00 - Public Catalog & Search",
+      "description": "Pengujian endpoint katalog, kategori, dan pencarian yang dapat diakses pengunjung tanpa autentikasi.",
+      "item": [
+        {
+          "name": "01 - Public Category List",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/categories?page=1&limit=12&sort=name_asc"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Daftar kategori memiliki bentuk respons yang benar\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data).to.be.an(\"array\"); pm.expect(body.meta).to.be.an(\"object\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "02 - Public Product Catalog",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/products?page=1&limit=12&sort=newest"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Katalog produk memiliki bentuk respons yang benar\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data).to.be.an(\"array\"); pm.expect(body.meta).to.be.an(\"object\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "03 - Public Product Filters",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/products?q=kamera&brand=Canon&minPrice=100000&maxPrice=100000000&page=1&limit=12&sort=price_asc"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200 untuk filter katalog\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Filter katalog mengembalikan array dan pagination\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data).to.be.an(\"array\"); pm.expect(body.meta).to.be.an(\"object\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "04 - Public Search Suggestions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/search/suggestions?q=kamera"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Saran pencarian memiliki bentuk respons yang benar\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.query).to.eql(\"kamera\"); pm.expect(body.data).to.be.an(\"array\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "05 - Public Product Search",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/search?q=kamera&page=1&limit=12&sort=relevance"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Hasil pencarian memiliki bentuk respons yang benar\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.query).to.eql(\"kamera\"); pm.expect(body.data).to.be.an(\"array\"); pm.expect(body.meta).to.be.an(\"object\"); pm.expect(body.meta.page).to.eql(1); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "06 - Product Catalog Invalid Price Range",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/products?minPrice=500000&maxPrice=100000&page=1&limit=12"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Rentang harga terbalik ditolak HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Respons validasi menggunakan format error API\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(false); pm.expect(body.error).to.be.an(\"object\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "07 - Search Invalid Price Range",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/search?q=kamera&minPrice=200000&maxPrice=100000&page=1&limit=12"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Rentang harga pencarian terbalik ditolak HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Respons validasi pencarian memiliki format error\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(false); pm.expect(body.errors).to.be.an(\"array\").and.not.empty; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "08 - Search Suggestion Too Short",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/search/suggestions?q=a"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Saran pencarian kurang dari dua karakter ditolak\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Respons validasi saran pencarian memiliki format error\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(false); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01 - Admin Security Checks",
+      "description": "Pengujian akses endpoint administrator sebelum login. Pastikan cookie zugocam_token tidak sedang tersimpan pada cookie jar Postman.",
+      "item": [
+        {
+          "name": "09 - Admin Product List Without Session",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/products?page=1&limit=10"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Endpoint admin produk menolak akses tanpa sesi\", function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10 - Admin Category List Without Session",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/categories?page=1&limit=10"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Endpoint admin kategori menolak akses tanpa sesi\", function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 - Admin Account Setup (jalankan request pertama kali)",
+      "description": "Pembuatan akun administrator QA melalui endpoint registrasi. Jalankan request 00 saja terlebih dahulu, kemudian ubah role akun menjadi ADMIN di phpMyAdmin memakai SQL pada deskripsi request. Saat seluruh collection dijalankan ulang, request registrasi menerima HTTP 409 bila akun sudah ada.",
+      "item": [
+        {
+          "name": "00 - Register QA Admin (run sekali)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const email = pm.environment.get(\"adminEmail\");",
+                  "const password = pm.environment.get(\"adminPassword\");",
+                  "if (!email || !password) { throw new Error(\"Isi adminEmail dan adminPassword pada environment ZUGOCAM-Local.\"); }",
+                  "if (password.length < 8) { throw new Error(\"adminPassword minimal 8 karakter.\"); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Akun QA admin berhasil dibuat atau sudah terdaftar\", function () { pm.expect([201, 409]).to.include(pm.response.code); });",
+                  "if (pm.response.code === 201) { pm.test(\"Respons registrasi akun QA benar\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); }); }",
+                  "if (pm.response.code === 409) { console.warn(\"Email QA sudah terdaftar. Pastikan akun tersebut adalah akun yang kamu buat dan password environment masih benar.\"); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"ZUGOCAM QA Admin\",\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/register",
+            "description": "Jalankan request ini sendirian satu kali sebelum menjalankan seluruh collection. Akun dibuat melalui endpoint registrasi sehingga password di-hash oleh backend.\n\nSETELAH REGISTRASI BERHASIL, buka phpMyAdmin → database zugocam_mvp → SQL, lalu jalankan: UPDATE users SET role = 'ADMIN', isActive = 1 WHERE email = 'zugocam.qa.admin@example.test'; Sesuaikan email pada SQL jika adminEmail memakai email lain.\n\nVerifikasi dengan SELECT id, name, email, role, isActive FROM users WHERE email = 'zugocam.qa.admin@example.test'; Pastikan role = ADMIN dan isActive = 1. Setelah itu, bersihkan cookie Postman dan jalankan seluruh collection."
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Admin Authentication",
+      "description": "Login menggunakan akun administrator yang sudah tersedia di database.",
+      "item": [
+        {
+          "name": "11 - Admin Login",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get(\"adminEmail\") || !pm.environment.get(\"adminPassword\")) { throw new Error(\"Isi adminEmail dan adminPassword pada environment ZUGOCAM-Local.\"); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Login administrator berhasil\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Respons login sukses\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); });",
+                  "pm.test(\"Cookie sesi zugocam_token diterbitkan\", function () { const cookie = pm.response.headers.get(\"Set-Cookie\") || \"\"; pm.expect(cookie).to.include(\"zugocam_token=\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Admin Category Management",
+      "description": "CRUD kategori administrator. Data kategori dibuat otomatis dan ID/slug disimpan ke collection variables.",
+      "item": [
+        {
+          "name": "12 - Admin Category List",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/categories?page=1&limit=10"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Daftar kategori admin memiliki pagination\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data.categories).to.be.an(\"array\"); pm.expect(body.data.pagination).to.be.an(\"object\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "13 - Admin Create QA Category",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Kategori Uji Postman {{$timestamp}}\",\n  \"slug\": \"kategori-uji-postman-{{$timestamp}}\",\n  \"description\": \"Kategori khusus untuk pengujian API katalog ZUGOCAM.\",\n  \"imageUrl\": null,\n  \"isActive\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/admin/categories"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Kategori berhasil dibuat HTTP 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.test(\"ID dan slug kategori berhasil disimpan\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data.id).to.be.a(\"string\").and.not.empty; pm.expect(body.data.slug).to.be.a(\"string\").and.not.empty; pm.collectionVariables.set(\"qaCategoryId\", body.data.id); pm.collectionVariables.set(\"qaCategorySlug\", body.data.slug); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "14 - Admin Category Detail",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/categories/{{qaCategoryId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Detail kategori admin HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Detail kategori sesuai ID yang dibuat\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data.id).to.eql(pm.collectionVariables.get(\"qaCategoryId\")); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "15 - Admin Create Duplicate Category Slug",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Kategori Duplikat Postman\",\n  \"slug\": \"{{qaCategorySlug}}\",\n  \"description\": \"Pengujian konflik slug kategori.\",\n  \"isActive\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/admin/categories"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Slug kategori duplikat ditolak HTTP 409\", function () { pm.response.to.have.status(409); });",
+                  "pm.test(\"Kode error konflik slug benar\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(false); pm.expect(body.error.code).to.eql(\"CATEGORY_SLUG_CONFLICT\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "16 - Admin Update QA Category",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Kategori Uji Postman Diperbarui\",\n  \"slug\": \"kategori-uji-postman-diperbarui-{{$timestamp}}\",\n  \"description\": \"Kategori uji setelah proses pembaruan data.\",\n  \"isActive\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/admin/categories/{{qaCategoryId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Kategori berhasil diperbarui HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Slug kategori terbaru berhasil disimpan\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data.id).to.eql(pm.collectionVariables.get(\"qaCategoryId\")); pm.collectionVariables.set(\"qaCategorySlug\", body.data.slug); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "17 - Public Category Detail After Update",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/categories/{{qaCategorySlug}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Kategori aktif dapat diakses publik\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Detail publik cocok dengan kategori uji\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data.category.id).to.eql(pm.collectionVariables.get(\"qaCategoryId\")); pm.expect(body.data.category.slug).to.eql(pm.collectionVariables.get(\"qaCategorySlug\")); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "18 - Admin Category Search Filter",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/categories?page=1&limit=10&search=Kategori%20Uji%20Postman%20Diperbarui&isActive=true"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Filter kategori admin HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Respons filter kategori berbentuk array\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data.categories).to.be.an(\"array\"); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 - Admin Product Management",
+      "description": "CRUD produk administrator, pengujian konflik SKU, validasi, filter, dan pagination.",
+      "item": [
+        {
+          "name": "19 - Admin Create QA Product",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"categoryId\": \"{{qaCategoryId}}\",\n  \"name\": \"Produk Uji Kamera Postman {{$timestamp}}\",\n  \"slug\": \"produk-uji-kamera-postman-{{$timestamp}}\",\n  \"sku\": \"QA-CAMERA-{{$timestamp}}\",\n  \"brand\": \"ZUGOCAM QA\",\n  \"description\": \"Produk uji otomatis untuk menguji endpoint katalog, pencarian, detail, dan upload gambar.\",\n  \"price\": 3499000,\n  \"stock\": 20,\n  \"gallery\": [],\n  \"specifications\": {\n    \"sensor\": \"24MP\",\n    \"testType\": \"Postman API Test\",\n    \"brand\": \"ZUGOCAM QA\"\n  },\n  \"isFeatured\": false,\n  \"isActive\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/admin/products"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Produk berhasil dibuat HTTP 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.test(\"ID, slug, dan SKU produk berhasil disimpan\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data.id).to.be.a(\"string\").and.not.empty; pm.expect(body.data.slug).to.be.a(\"string\").and.not.empty; pm.expect(body.data.sku).to.be.a(\"string\").and.not.empty; pm.collectionVariables.set(\"qaProductId\", body.data.id); pm.collectionVariables.set(\"qaProductSlug\", body.data.slug); pm.collectionVariables.set(\"qaProductSku\", body.data.sku); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "20 - Admin Product Detail",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/products/{{qaProductId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Detail produk admin HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Detail produk cocok dengan ID produk uji\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data.id).to.eql(pm.collectionVariables.get(\"qaProductId\")); pm.expect(body.data.sku).to.eql(pm.collectionVariables.get(\"qaProductSku\")); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "21 - Admin Create Duplicate Product SKU",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"categoryId\": \"{{qaCategoryId}}\",\n  \"name\": \"Produk Duplikat SKU Postman\",\n  \"slug\": \"produk-duplikat-sku-postman-{{$timestamp}}\",\n  \"sku\": \"{{qaProductSku}}\",\n  \"brand\": \"ZUGOCAM QA\",\n  \"description\": \"Pengujian penolakan SKU duplikat.\",\n  \"price\": 1999000,\n  \"stock\": 5,\n  \"isFeatured\": false,\n  \"isActive\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/admin/products"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"SKU produk duplikat ditolak HTTP 409\", function () { pm.response.to.have.status(409); });",
+                  "pm.test(\"Kode error konflik SKU benar\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(false); pm.expect(body.error.code).to.eql(\"PRODUCT_SKU_CONFLICT\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "22 - Admin Create Product Invalid Price",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"categoryId\": \"{{qaCategoryId}}\",\n  \"name\": \"Produk Harga Tidak Valid\",\n  \"slug\": \"produk-harga-tidak-valid-{{$timestamp}}\",\n  \"sku\": \"QA-INVALID-{{$timestamp}}\",\n  \"price\": 0,\n  \"stock\": 1,\n  \"isFeatured\": false,\n  \"isActive\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/admin/products"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Harga nol ditolak HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Respons harga tidak valid memiliki format error\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(false); pm.expect(body.error).to.be.an(\"object\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "23 - Admin Update QA Product",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Produk Uji Kamera Postman Diperbarui {{$timestamp}}\",\n  \"slug\": \"produk-uji-kamera-postman-diperbarui-{{$timestamp}}\",\n  \"description\": \"Data produk berhasil diperbarui melalui pengujian API Postman.\",\n  \"price\": 3799000,\n  \"stock\": 18,\n  \"isFeatured\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/admin/products/{{qaProductId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Produk berhasil diperbarui HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Data produk terbaru berhasil disimpan\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data.id).to.eql(pm.collectionVariables.get(\"qaProductId\")); pm.expect(body.data.isFeatured).to.eql(true); pm.collectionVariables.set(\"qaProductSlug\", body.data.slug); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "24 - Admin Product List With Filters",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/products?page=1&limit=10&search=Produk%20Uji%20Kamera%20Postman%20Diperbarui&categoryId={{qaCategoryId}}&isActive=true&isFeatured=true"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Filter daftar produk admin HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Daftar produk admin memiliki data dan pagination\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data.products).to.be.an(\"array\"); pm.expect(body.data.pagination).to.be.an(\"object\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "25 - Admin Product Detail Not Found",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/products/id-produk-tidak-ada"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"ID produk yang tidak tersedia mengembalikan HTTP 404\", function () { pm.response.to.have.status(404); });",
+                  "pm.test(\"Kode error produk tidak ditemukan benar\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(false); pm.expect(body.error.code).to.eql(\"PRODUCT_NOT_FOUND\"); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06 - Product Image Upload & Public Verification",
+      "description": "Upload gambar menggunakan multipart/form-data dengan satu field bernama file. Storage memeriksa MIME type dan signature file.",
+      "item": [
+        {
+          "name": "26 - Admin Upload Product Image",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "C:/Users/acer/Downloads/ZUGOCAM/backend/postman_test/fixtures/kamera.jpg"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/admin/products/{{qaProductId}}/image"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Upload gambar produk berhasil HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Informasi gambar hasil upload tersedia\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data.image).to.be.an(\"object\"); pm.expect(body.data.image.originalName).to.be.a(\"string\"); pm.expect(body.data.image.mimeType).to.be.a(\"string\"); pm.expect(body.data.image.size).to.be.a(\"number\"); pm.expect(body.data.image.url).to.be.a(\"string\").and.not.empty; pm.expect(body.data.product.id).to.eql(pm.collectionVariables.get(\"qaProductId\")); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "27 - Public Product Detail After Image Upload",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/products/{{qaProductSlug}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Produk aktif dapat diakses publik HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Detail produk publik memuat referensi gambar\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data.product.id).to.eql(pm.collectionVariables.get(\"qaProductId\")); pm.expect(body.data.product.imageUrl).to.be.a(\"string\").and.not.empty; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "28 - Public Product Catalog Filter By QA Category",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/products?q=Postman&kategori={{qaCategorySlug}}&brand=ZUGOCAM%20QA&page=1&limit=12&sort=price_asc"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Filter katalog berdasarkan kategori uji HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Katalog hasil filter memiliki struktur yang benar\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data).to.be.an(\"array\"); pm.expect(body.meta).to.be.an(\"object\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "29 - Public Search QA Product",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/search?q=Postman&category={{qaCategorySlug}}&brand=ZUGOCAM%20QA&page=1&limit=12&sort=relevance"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Pencarian produk uji HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Hasil pencarian memiliki metadata pagination\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data).to.be.an(\"array\"); pm.expect(body.meta).to.be.an(\"object\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "30 - Public Search Suggestions For QA Product",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/search/suggestions?q=Postman"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Saran pencarian produk uji HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Hasil saran pencarian berbentuk array\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data).to.be.an(\"array\"); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "07 - Soft Delete & Cleanup",
+      "description": "Menonaktifkan produk lebih dahulu, kemudian kategori. Ini soft delete, bukan penghapusan permanen dari database.",
+      "item": [
+        {
+          "name": "31 - Admin Deactivate QA Product",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/products/{{qaProductId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Produk berhasil dinonaktifkan HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Status produk menjadi tidak aktif\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data.isActive).to.eql(false); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "32 - Public Product Detail After Deactivation",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/products/{{qaProductSlug}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Produk tidak aktif tidak tersedia untuk publik\", function () { pm.response.to.have.status(404); });",
+                  "pm.test(\"Kode error produk tidak ditemukan benar\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(false); pm.expect(body.error.code).to.eql(\"PRODUCT_NOT_FOUND\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "33 - Admin Deactivate QA Category",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/categories/{{qaCategoryId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Kategori berhasil dinonaktifkan HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Status kategori menjadi tidak aktif\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(true); pm.expect(body.data.isActive).to.eql(false); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "34 - Public Category Detail After Deactivation",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/categories/{{qaCategorySlug}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Kategori tidak aktif tidak tersedia untuk publik\", function () { pm.response.to.have.status(404); });",
+                  "pm.test(\"Kode error kategori tidak ditemukan benar\", function () { const body = pm.response.json(); pm.expect(body.success).to.eql(false); pm.expect(body.error.code).to.eql(\"CATEGORY_NOT_FOUND\"); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1045 @@
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\plugins\storage.plugin.ts  
+ echo ==========================================================  
+ type "src\plugins\storage.plugin.ts" 
+) 
+
+==========================================================
+SOURCE: src\plugins\storage.plugin.ts
+==========================================================
+import fp from "fastify-plugin";
+
+import type { FastifyPluginAsync } from "fastify";
+
+import { env } from "../config/environment.js";
+
+import { LocalStorageProvider } from "../integrations/storage/local-storage.provider.js";
+
+// Menginisialisasi local storage sebagai decorator Fastify.
+const storagePluginImplementation: FastifyPluginAsync = async (
+  fastify,
+): Promise<void> => {
+  // Mencegah registrasi storage provider lebih dari satu kali.
+  if (fastify.hasDecorator("storage")) {
+    throw new Error("Storage provider sudah terdaftar pada Fastify.");
+  }
+
+  // Membuat instance local storage provider.
+  const storageProvider = new LocalStorageProvider({
+    rootDirectory: env.STORAGE_LOCAL_DIRECTORY,
+    publicBaseUrl: env.STORAGE_PUBLIC_BASE_URL,
+    maxFileSize: env.STORAGE_MAX_FILE_SIZE,
+  });
+
+  // Mendaftarkan storage provider sebagai decorator Fastify.
+  fastify.decorate("storage", storageProvider);
+
+  // Mencatat keberhasilan inisialisasi storage.
+  fastify.log.info(
+    {
+      storageDirectory: env.STORAGE_LOCAL_DIRECTORY,
+      maximumFileSize: env.STORAGE_MAX_FILE_SIZE,
+    },
+    "Plugin local storage ZUGOCAM berhasil diinisialisasi.",
+  );
+};
+
+// Mendaftarkan plugin storage agar decorator tersedia pada aplikasi utama.
+export const storagePlugin = fp(storagePluginImplementation, {
+  name: "zugocam-storage",
+});
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\plugins\multipart.plugin.ts  
+ echo ==========================================================  
+ type "src\plugins\multipart.plugin.ts" 
+) 
+
+==========================================================
+SOURCE: src\plugins\multipart.plugin.ts
+==========================================================
+import multipart from "@fastify/multipart";
+import fp from "fastify-plugin";
+
+import type { FastifyPluginAsync } from "fastify";
+
+import { env } from "../config/environment.js";
+
+// Batas penerimaan multipart untuk upload satu file.
+const BATAS_MULTIPART = {
+  UKURAN_FILE: env.STORAGE_MAX_FILE_SIZE,
+  JUMLAH_FILE: 1,
+  JUMLAH_FIELD: 0,
+  JUMLAH_PART: 1,
+  UKURAN_NAMA_FIELD: 100,
+  UKURAN_FIELD: 1024,
+  JUMLAH_HEADER: 2000,
+} as const;
+
+// Mengaktifkan dukungan multipart/form-data secara global.
+const multipartPlugin: FastifyPluginAsync = async (
+  fastify,
+): Promise<void> => {
+  await fastify.register(multipart, {
+    // File dibaca secara manual melalui request.parts().
+    attachFieldsToBody: false,
+
+    // Menghasilkan error apabila file melampaui batas ukuran.
+    throwFileSizeLimit: true,
+
+    // Membatasi jumlah dan ukuran data yang diterima.
+    limits: {
+      fileSize: BATAS_MULTIPART.UKURAN_FILE,
+      files: BATAS_MULTIPART.JUMLAH_FILE,
+      fields: BATAS_MULTIPART.JUMLAH_FIELD,
+      parts: BATAS_MULTIPART.JUMLAH_PART,
+      fieldNameSize: BATAS_MULTIPART.UKURAN_NAMA_FIELD,
+      fieldSize: BATAS_MULTIPART.UKURAN_FIELD,
+      headerPairs: BATAS_MULTIPART.JUMLAH_HEADER,
+    },
+  });
+
+  // Mencatat konfigurasi penerimaan file.
+  fastify.log.info(
+    {
+      maximumFileSize: BATAS_MULTIPART.UKURAN_FILE,
+      maximumFiles: BATAS_MULTIPART.JUMLAH_FILE,
+      maximumFields: BATAS_MULTIPART.JUMLAH_FIELD,
+      maximumParts: BATAS_MULTIPART.JUMLAH_PART,
+    },
+    "Plugin multipart ZUGOCAM berhasil diaktifkan.",
+  );
+};
+
+// Memastikan fasilitas multipart tersedia pada scope aplikasi.
+export default fp(multipartPlugin, {
+  name: "zugocam-multipart",
+});
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\integrations\storage\storage-provider.ts  
+ echo ==========================================================  
+ type "src\integrations\storage\storage-provider.ts" 
+) 
+
+==========================================================
+SOURCE: src\integrations\storage\storage-provider.ts
+==========================================================
+import type { Readable } from "node:stream";
+
+export interface UploadFileInput {
+  buffer: Buffer;
+  originalName: string;
+  mimetype: string;
+}
+
+export interface StoredFile {
+  key: string;
+  originalName: string;
+  mimeType: string;
+  size: number;
+  publicUrl: string;
+}
+
+export interface StoredObject {
+  stream: Readable;
+  mimeType: string;
+  size: number;
+}
+
+export interface StorageProvider {
+  upload(input: UploadFileInput): Promise<StoredFile>;
+
+  delete(key: string): Promise<void>;
+
+  getPublicUrl(key: string): string;
+
+  read(key: string): Promise<StoredObject | null>;
+}
+
+export interface LocalStorageOptions {
+  rootDirectory: string;
+  publicBaseUrl: string;
+  maxFileSize: number;
+}
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\integrations\storage\local-storage.provider.ts  
+ echo ==========================================================  
+ type "src\integrations\storage\local-storage.provider.ts" 
+) 
+
+==========================================================
+SOURCE: src\integrations\storage\local-storage.provider.ts
+==========================================================
+import { randomUUID } from "node:crypto";
+
+import { createReadStream } from "node:fs";
+
+import { lstat, mkdir, unlink, writeFile } from "node:fs/promises";
+
+import {
+  dirname,
+  extname,
+  isAbsolute,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
+
+import type {
+  StorageProvider,
+  UploadFileInput,
+  StoredFile,
+  StoredObject,
+  LocalStorageOptions,
+} from "./storage-provider.js";
+
+import { AppError } from "../../shared/errors/app-error.js";
+
+// Memetakan MIME type ke ekstensi file.
+const MIME_TO_EXTENSION: ReadonlyMap<string, string> = new Map([
+  ["image/jpeg", ".jpg"],
+  ["image/png", ".png"],
+  ["image/webp", ".webp"],
+  ["image/avif", ".avif"],
+  ["application/pdf", ".pdf"],
+]);
+
+// Memetakan ekstensi file ke MIME type.
+const EXTENSION_TO_MIME: ReadonlyMap<string, string> = new Map([
+  [".jpg", "image/jpeg"],
+  [".png", "image/png"],
+  [".webp", "image/webp"],
+  [".avif", "image/avif"],
+  [".pdf", "application/pdf"],
+]);
+
+// Memeriksa kode kesalahan filesystem.
+function hasErrorCode(error: unknown, code: string): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === code
+  );
+}
+
+// Menghapus seluruh tanda garis miring di akhir string.
+function hapusGarisMiringAkhir(value: string): string {
+  let hasil = value;
+
+  while (hasil.endsWith("/")) {
+    hasil = hasil.slice(0, -1);
+  }
+
+  return hasil;
+}
+
+// Memvalidasi URL dasar storage.
+function normalizePublicBaseUrl(value: string): string {
+  const normalizedValue = hapusGarisMiringAkhir(value.trim());
+
+  const isLocalPath =
+    normalizedValue.startsWith("/") &&
+    !normalizedValue.startsWith("//") &&
+    normalizedValue.length > 1;
+
+  if (isLocalPath) {
+    return normalizedValue;
+  }
+
+  try {
+    const url = new URL(normalizedValue);
+
+    const validProtocol = url.protocol === "http:" || url.protocol === "https:";
+
+    if (
+      !validProtocol ||
+      !url.hostname ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      throw new Error("Public base URL storage tidak valid.");
+    }
+
+    return normalizedValue;
+  } catch {
+    throw new Error(
+      "Public base URL storage harus berupa path lokal atau URL HTTP(S).",
+    );
+  }
+}
+
+// Memeriksa apakah karakter harus diganti saat sanitasi nama file.
+function karakterNamaFileTidakValid(karakter: string): boolean {
+  const kode = karakter.codePointAt(0);
+
+  if (kode === undefined) {
+    return true;
+  }
+
+  const karakterKontrol = kode <= 0x1f || kode === 0x7f;
+
+  const karakterTerlarang = '<>:"|?*'.includes(karakter);
+
+  return karakterKontrol || karakterTerlarang;
+}
+
+// Mengganti karakter yang tidak aman pada nama file.
+function bersihkanKarakterNamaFile(value: string): string {
+  const hasil: string[] = [];
+
+  for (const karakter of value) {
+    hasil.push(karakterNamaFileTidakValid(karakter) ? "_" : karakter);
+  }
+
+  return hasil.join("");
+}
+
+// Merapikan whitespace tanpa regular expression.
+function rapikanWhitespaceNamaFile(value: string): string {
+  const hasil: string[] = [];
+  let spasiMenunggu = false;
+
+  for (const karakter of value) {
+    if (karakter.trim().length === 0) {
+      if (hasil.length > 0) {
+        spasiMenunggu = true;
+      }
+
+      continue;
+    }
+
+    if (spasiMenunggu) {
+      hasil.push(" ");
+      spasiMenunggu = false;
+    }
+
+    hasil.push(karakter);
+  }
+
+  return hasil.join("");
+}
+
+// Implementasi local storage provider.
+export class LocalStorageProvider implements StorageProvider {
+  private readonly rootDirectory: string;
+
+  private readonly publicBaseUrl: string;
+
+  private readonly maxFileSize: number;
+
+  constructor(options: LocalStorageOptions) {
+    if (!options.rootDirectory.trim()) {
+      throw new Error("Direktori storage wajib diisi.");
+    }
+
+    this.rootDirectory = resolve(options.rootDirectory);
+
+    this.publicBaseUrl = normalizePublicBaseUrl(options.publicBaseUrl);
+
+    this.maxFileSize = options.maxFileSize;
+
+    if (!Number.isSafeInteger(this.maxFileSize) || this.maxFileSize <= 0) {
+      throw new Error("Batas ukuran file storage tidak valid.");
+    }
+  }
+
+  // Membersihkan nama asli file tanpa menggunakannya sebagai nama penyimpanan.
+  private sanitasiNamaFile(originalName: string): string {
+    const namaAsli = originalName.replaceAll("\\", "/").split("/").pop() ?? "";
+
+    const namaBersih = bersihkanKarakterNamaFile(namaAsli);
+
+    const nama = rapikanWhitespaceNamaFile(namaBersih).trim().slice(0, 180);
+
+    return nama || "file";
+  }
+
+  // Memeriksa signature file berdasarkan MIME type.
+  private validasiSignature(buffer: Buffer, mimeType: string): boolean {
+    switch (mimeType) {
+      case "image/jpeg":
+        return (
+          buffer.length >= 3 &&
+          buffer[0] === 0xff &&
+          buffer[1] === 0xd8 &&
+          buffer[2] === 0xff
+        );
+
+      case "image/png":
+        return (
+          buffer.length >= 8 &&
+          buffer
+            .subarray(0, 8)
+            .equals(
+              Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+            )
+        );
+
+      case "image/webp":
+        return (
+          buffer.length >= 12 &&
+          buffer.toString("ascii", 0, 4) === "RIFF" &&
+          buffer.toString("ascii", 8, 12) === "WEBP"
+        );
+
+      case "image/avif": {
+        if (buffer.length < 16 || buffer.toString("ascii", 4, 8) !== "ftyp") {
+          return false;
+        }
+
+        const majorBrand = buffer.toString("ascii", 8, 12);
+
+        const compatibleBrands = buffer.toString(
+          "ascii",
+          16,
+          Math.min(buffer.length, 128),
+        );
+
+        return (
+          majorBrand === "avif" ||
+          majorBrand === "avis" ||
+          compatibleBrands.includes("avif") ||
+          compatibleBrands.includes("avis")
+        );
+      }
+
+      case "application/pdf":
+        return (
+          buffer.length >= 5 &&
+          buffer.subarray(0, 5).equals(Buffer.from("%PDF-"))
+        );
+
+      default:
+        return false;
+    }
+  }
+
+  // Menghasilkan lokasi file yang aman di dalam direktori storage.
+  private resolveKey(key: string): string {
+    if (
+      typeof key !== "string" ||
+      key.length === 0 ||
+      key.includes("\\") ||
+      key.includes("\0") ||
+      key.startsWith("/")
+    ) {
+      throw new AppError(
+        "Lokasi file tidak valid.",
+        400,
+        "INVALID_STORAGE_KEY",
+      );
+    }
+
+    const segments = key.split("/");
+
+    if (
+      segments.some(
+        (segment) =>
+          segment.length === 0 ||
+          segment === "." ||
+          segment === ".." ||
+          !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(segment),
+      )
+    ) {
+      throw new AppError(
+        "Lokasi file tidak valid.",
+        400,
+        "INVALID_STORAGE_KEY",
+      );
+    }
+
+    const filePath = resolve(this.rootDirectory, ...segments);
+
+    const relativePath = relative(this.rootDirectory, filePath);
+
+    if (
+      !relativePath ||
+      relativePath === ".." ||
+      relativePath.startsWith(`..${sep}`) ||
+      isAbsolute(relativePath)
+    ) {
+      throw new AppError(
+        "Akses lokasi file ditolak.",
+        400,
+        "STORAGE_PATH_TRAVERSAL_BLOCKED",
+      );
+    }
+
+    return filePath;
+  }
+
+  // Membuat URL publik berdasarkan storage key.
+  getPublicUrl(key: string): string {
+    this.resolveKey(key);
+
+    const encodedKey = key
+      .split("/")
+      .map((segment) => encodeURIComponent(segment))
+      .join("/");
+
+    return `${this.publicBaseUrl}/${encodedKey}`;
+  }
+
+  // Menyimpan file yang sudah divalidasi.
+  async upload(input: UploadFileInput): Promise<StoredFile> {
+    if (!Buffer.isBuffer(input.buffer)) {
+      throw new AppError(
+        "Konten file tidak valid.",
+        400,
+        "INVALID_FILE_BUFFER",
+      );
+    }
+
+    if (input.buffer.length === 0) {
+      throw new AppError("File tidak boleh kosong.", 400, "EMPTY_FILE");
+    }
+
+    if (input.buffer.length > this.maxFileSize) {
+      throw new AppError(
+        "Ukuran file melebihi batas yang diizinkan.",
+        413,
+        "FILE_TOO_LARGE",
+      );
+    }
+
+    const mimeType = input.mimetype.trim().toLowerCase();
+
+    const extension = MIME_TO_EXTENSION.get(mimeType);
+
+    if (!extension) {
+      throw new AppError(
+        "Jenis file tidak didukung.",
+        415,
+        "UNSUPPORTED_FILE_TYPE",
+      );
+    }
+
+    if (!this.validasiSignature(input.buffer, mimeType)) {
+      throw new AppError(
+        "Isi file tidak sesuai dengan tipe file yang dikirim.",
+        400,
+        "INVALID_FILE_SIGNATURE",
+      );
+    }
+
+    const sekarang = new Date();
+
+    const folderTanggal = [
+      String(sekarang.getUTCFullYear()),
+      String(sekarang.getUTCMonth() + 1).padStart(2, "0"),
+    ].join("/");
+
+    const key = `${folderTanggal}/${randomUUID()}${extension}`;
+
+    const destination = this.resolveKey(key);
+
+    try {
+      await mkdir(dirname(destination), {
+        recursive: true,
+        mode: 0o700,
+      });
+
+      await writeFile(destination, input.buffer, {
+        flag: "wx",
+        mode: 0o600,
+      });
+    } catch {
+      throw new AppError(
+        "File gagal disimpan ke storage.",
+        500,
+        "STORAGE_WRITE_FAILED",
+      );
+    }
+
+    return {
+      key,
+      originalName: this.sanitasiNamaFile(input.originalName),
+      mimeType,
+      size: input.buffer.length,
+      publicUrl: this.getPublicUrl(key),
+    };
+  }
+
+  // Membaca file dan mengembalikan stream.
+  async read(key: string): Promise<StoredObject | null> {
+    const filePath = this.resolveKey(key);
+
+    try {
+      const informasi = await lstat(filePath);
+
+      if (!informasi.isFile() || informasi.isSymbolicLink()) {
+        return null;
+      }
+
+      const extension = extname(filePath).toLowerCase();
+
+      const mimeType = EXTENSION_TO_MIME.get(extension);
+
+      if (!mimeType) {
+        return null;
+      }
+
+      return {
+        stream: createReadStream(filePath),
+        mimeType,
+        size: informasi.size,
+      };
+    } catch (error) {
+      if (hasErrorCode(error, "ENOENT")) {
+        return null;
+      }
+
+      throw new AppError(
+        "File storage gagal dibaca.",
+        500,
+        "STORAGE_READ_FAILED",
+      );
+    }
+  }
+
+  // Menghapus file berdasarkan storage key.
+  async delete(key: string): Promise<void> {
+    const filePath = this.resolveKey(key);
+
+    try {
+      await unlink(filePath);
+    } catch (error) {
+      if (hasErrorCode(error, "ENOENT")) {
+        return;
+      }
+
+      throw new AppError(
+        "File gagal dihapus dari storage.",
+        500,
+        "STORAGE_DELETE_FAILED",
+      );
+    }
+  }
+}
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\shared\errors\app-error.ts  
+ echo ==========================================================  
+ type "src\shared\errors\app-error.ts" 
+) 
+
+==========================================================
+SOURCE: src\shared\errors\app-error.ts
+==========================================================
+export interface AppErrorOptions {
+  statusCode?: number;
+  code?: string;
+  details?: unknown;
+}
+
+export class AppError extends Error {
+  public readonly statusCode: number;
+  public readonly code: string;
+  public readonly details: unknown;
+
+  constructor(
+    message: string,
+    statusCode?: number,
+    code?: string,
+    details?: unknown,
+  );
+
+  constructor(message: string, options?: AppErrorOptions);
+
+  constructor(
+    message: string,
+    statusOrOptions: number | AppErrorOptions = 500,
+    code = "INTERNAL_SERVER_ERROR",
+    details?: unknown,
+  ) {
+    super(message);
+
+    const statusCode =
+      typeof statusOrOptions === "number"
+        ? statusOrOptions
+        : (statusOrOptions.statusCode ?? 500);
+
+    const errorCode =
+      typeof statusOrOptions === "number"
+        ? code
+        : (statusOrOptions.code ?? "INTERNAL_SERVER_ERROR");
+
+    const errorDetails =
+      typeof statusOrOptions === "number" ? details : statusOrOptions.details;
+
+    if (!Number.isInteger(statusCode) || statusCode < 400 || statusCode > 599) {
+      throw new RangeError(
+        "AppError membutuhkan HTTP status code antara 400 sampai 599.",
+      );
+    }
+
+    this.name = "AppError";
+    this.statusCode = statusCode;
+    this.code = errorCode;
+    this.details = errorDetails;
+
+    Object.setPrototypeOf(this, new.target.prototype);
+
+    Error.captureStackTrace?.(this, AppError);
+  }
+}
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\shared\errors\error-handler.ts  
+ echo ==========================================================  
+ type "src\shared\errors\error-handler.ts" 
+) 
+
+==========================================================
+SOURCE: src\shared\errors\error-handler.ts
+==========================================================
+import type { FastifyInstance } from "fastify";
+import { ZodError } from "zod";
+
+import { AppError } from "./app-error.js";
+import { env } from "../../config/environment.js";
+
+interface BentukResponsError {
+  statusCode: number;
+  errorCode: string;
+  message: string;
+  details: unknown;
+}
+
+// Memeriksa apakah nilai merupakan object.
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+// Mengambil kode error dari object.
+function ambilKodeError(error: unknown): string | undefined {
+  if (!isRecord(error)) {
+    return undefined;
+  }
+
+  const code = error.code;
+
+  return typeof code === "string" ? code : undefined;
+}
+
+// Membentuk respons error internal.
+function buatResponsInternal(): BentukResponsError {
+  return {
+    statusCode: 500,
+    errorCode: "INTERNAL_SERVER_ERROR",
+    message: "Terjadi kesalahan pada server.",
+    details: undefined,
+  };
+}
+
+// Mengubah AppError menjadi format respons API.
+function buatResponsAppError(error: AppError): BentukResponsError {
+  return {
+    statusCode: error.statusCode,
+    errorCode: error.code,
+    message: error.message,
+    details: error.details,
+  };
+}
+
+// Mengubah ZodError menjadi format respons API.
+function buatResponsValidasi(error: ZodError): BentukResponsError {
+  return {
+    statusCode: 400,
+    errorCode: "VALIDATION_ERROR",
+    message: "Data yang dikirim tidak valid.",
+    details: error.issues.map((issue) => ({
+      field: issue.path.join("."),
+      message: issue.message,
+    })),
+  };
+}
+
+// Menangani error yang berasal dari Prisma.
+function buatResponsErrorPrisma(
+  code: string | undefined,
+): BentukResponsError | undefined {
+  switch (code) {
+    case "P2002":
+      return {
+        statusCode: 409,
+        errorCode: "DUPLICATE_DATA",
+        message: "Data sudah terdaftar.",
+        details: undefined,
+      };
+
+    case "P2025":
+      return {
+        statusCode: 404,
+        errorCode: "DATA_NOT_FOUND",
+        message: "Data tidak ditemukan.",
+        details: undefined,
+      };
+
+    case "P2003":
+      return {
+        statusCode: 409,
+        errorCode: "RELATION_CONFLICT",
+        message: "Data masih memiliki relasi dengan data lain.",
+        details: undefined,
+      };
+
+    default:
+      return undefined;
+  }
+}
+
+// Menangani error dari Fastify atau error umum lainnya.
+function buatResponsErrorUmum(error: unknown): BentukResponsError {
+  if (!isRecord(error)) {
+    return buatResponsInternal();
+  }
+
+  const response = buatResponsInternal();
+
+  const candidateStatus = error.statusCode;
+  const candidateMessage = error.message;
+
+  if (
+    typeof candidateStatus === "number" &&
+    candidateStatus >= 400 &&
+    candidateStatus < 500
+  ) {
+    response.statusCode = candidateStatus;
+    response.errorCode = "REQUEST_ERROR";
+
+    if (typeof candidateMessage === "string") {
+      response.message = candidateMessage;
+    }
+  }
+
+  if (Array.isArray(error.validation)) {
+    response.details = error.validation;
+  }
+
+  return response;
+}
+
+// Mengklasifikasikan error berdasarkan jenisnya.
+function klasifikasiError(error: unknown): BentukResponsError {
+  if (error instanceof AppError) {
+    return buatResponsAppError(error);
+  }
+
+  if (error instanceof ZodError) {
+    return buatResponsValidasi(error);
+  }
+
+  const prismaResponse = buatResponsErrorPrisma(ambilKodeError(error));
+
+  if (prismaResponse) {
+    return prismaResponse;
+  }
+
+  return buatResponsErrorUmum(error);
+}
+
+// Menyembunyikan detail error internal pada production.
+function sanitasiResponsProduction(
+  response: BentukResponsError,
+): BentukResponsError {
+  if (env.NODE_ENV !== "production" || response.statusCode < 500) {
+    return response;
+  }
+
+  return {
+    ...response,
+    message: "Terjadi kesalahan internal pada server.",
+    details: undefined,
+  };
+}
+
+// Mendaftarkan global error handler Fastify.
+export function daftarkanErrorHandler(app: FastifyInstance): void {
+  app.setErrorHandler((error: unknown, request, reply) => {
+    request.log.error(
+      {
+        err: error,
+        requestId: request.id,
+      },
+      "Permintaan gagal diproses",
+    );
+
+    const response = sanitasiResponsProduction(klasifikasiError(error));
+
+    return reply.code(response.statusCode).send({
+      success: false,
+      error: {
+        code: response.errorCode,
+        message: response.message,
+        ...(response.details !== undefined
+          ? { details: response.details }
+          : {}),
+      },
+      requestId: request.id,
+    });
+  });
+}
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\shared\utils\pagination.ts  
+ echo ==========================================================  
+ type "src\shared\utils\pagination.ts" 
+) 
+
+==========================================================
+SOURCE: src\shared\utils\pagination.ts
+==========================================================
+export interface PaginationInput {
+  page?: unknown;
+  limit?: unknown;
+}
+
+export interface PaginationOptions {
+  page: number;
+  limit: number;
+  skip: number;
+}
+
+export interface PaginationMeta {
+  currentPage: number;
+  perPage: number;
+  totalItems: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+}
+
+const DEFAULT_PAGE = 1;
+const DEFAULT_LIMIT = 12;
+const MAX_LIMIT = 100;
+
+function parseAngkaPositif(value: unknown, defaultValue: number): number {
+  const parsed = Number(value);
+
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    return defaultValue;
+  }
+
+  return parsed;
+}
+
+export function buatPagination(input: PaginationInput): PaginationOptions {
+  const page = parseAngkaPositif(input.page, DEFAULT_PAGE);
+
+  const limit = Math.min(
+    parseAngkaPositif(input.limit, DEFAULT_LIMIT),
+    MAX_LIMIT,
+  );
+
+  return {
+    page,
+    limit,
+    skip: (page - 1) * limit,
+  };
+}
+
+export function buatPaginationMeta(
+  totalItems: number,
+  page: number,
+  limit: number,
+): PaginationMeta {
+  const totalPages = Math.ceil(totalItems / limit);
+
+  return {
+    currentPage: page,
+    perPage: limit,
+    totalItems,
+    totalPages,
+    hasNextPage: page < totalPages,
+    hasPreviousPage: page > 1,
+  };
+}
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\shared\utils\uang.ts  
+ echo ==========================================================  
+ type "src\shared\utils\uang.ts" 
+) 
+
+==========================================================
+SOURCE: src\shared\utils\uang.ts
+==========================================================
+const formatterRupiah = new Intl.NumberFormat("id-ID", {
+  style: "currency",
+  currency: "IDR",
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
+
+export function normalisasiNominal(value: number | string): number {
+  const nominal = Number(value);
+
+  if (!Number.isFinite(nominal) || nominal < 0) {
+    throw new TypeError("Nominal uang tidak valid.");
+  }
+
+  const hasil = Math.round(nominal);
+
+  if (!Number.isSafeInteger(hasil)) {
+    throw new RangeError("Nominal uang melebihi batas aman.");
+  }
+
+  return hasil;
+}
+
+export function formatRupiah(
+  value: number | string | { toString(): string },
+): string {
+  return formatterRupiah.format(normalisasiNominal(Number(value)));
+}
+
+export function hitungSubtotal(
+  items: Array<{
+    harga: number | string;
+    jumlah: number;
+  }>,
+): number {
+  return items.reduce((total, item) => {
+    if (!Number.isSafeInteger(item.jumlah) || item.jumlah < 1) {
+      throw new TypeError("Jumlah produk tidak valid.");
+    }
+
+    const harga = normalisasiNominal(item.harga);
+    const subtotalItem = harga * item.jumlah;
+
+    if (!Number.isSafeInteger(subtotalItem)) {
+      throw new RangeError("Subtotal melebihi batas aman.");
+    }
+
+    const hasil = total + subtotalItem;
+
+    if (!Number.isSafeInteger(hasil)) {
+      throw new RangeError("Total belanja melebihi batas aman.");
+    }
+
+    return hasil;
+  }, 0);
+}

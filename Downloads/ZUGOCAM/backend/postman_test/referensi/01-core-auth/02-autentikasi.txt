@@ -1,0 +1,636 @@
+
+==========================================================================================
+FILE: src/modules/autentikasi/autentikasi.controller.ts
+==========================================================================================
+import type { FastifyReply, FastifyRequest } from "fastify";
+
+import { env } from "../../config/environment.js";
+import { AppError } from "../../shared/errors/app-error.js";
+
+import { loginSchema, registrasiSchema } from "./autentikasi.schema.js";
+
+import { AutentikasiService } from "./autentikasi.service.js";
+
+const NAMA_COOKIE = "zugocam_token";
+
+// Mengonversi durasi JWT menjadi detik untuk masa berlaku cookie.
+function hitungUmurCookie(): number {
+  const match = /^(\d+)\s*([smhd])$/i.exec(env.JWT_EXPIRES_IN);
+
+  if (!match) {
+    return 86_400;
+  }
+
+  const jumlah = Number(match[1]);
+  const satuan = (match[2] ?? "d").toLowerCase();
+
+  const pengali: Record<string, number> = {
+    s: 1,
+    m: 60,
+    h: 3600,
+    d: 86_400,
+  };
+
+  const hasil = jumlah * (pengali[satuan] ?? 86_400);
+
+  return Number.isSafeInteger(hasil) && hasil > 0 ? hasil : 86_400;
+}
+
+// Controller autentikasi pengguna.
+export class AutentikasiController {
+  constructor(private readonly service: AutentikasiService) {}
+
+  // Memasang cookie autentikasi yang aman.
+  private pasangCookie(reply: FastifyReply, token: string): void {
+    reply.setCookie(NAMA_COOKIE, token, {
+      httpOnly: true,
+      secure: env.COOKIE_SECURE,
+      sameSite: env.COOKIE_SAME_SITE,
+      path: "/",
+      maxAge: hitungUmurCookie(),
+    });
+  }
+
+  // Menghapus cookie autentikasi.
+  private hapusCookie(reply: FastifyReply): void {
+    reply.clearCookie(NAMA_COOKIE, {
+      httpOnly: true,
+      secure: env.COOKIE_SECURE,
+      sameSite: env.COOKIE_SAME_SITE,
+      path: "/",
+    });
+  }
+
+  // Menangani registrasi pengguna baru.
+  async registrasi(request: FastifyRequest, reply: FastifyReply) {
+    const validasi = registrasiSchema.safeParse(request.body);
+
+    if (!validasi.success) {
+      return reply.code(400).send({
+        success: false,
+        message: "Data registrasi tidak valid.",
+        errors: validasi.error.issues.map((issue) => ({
+          field: issue.path.join("."),
+          message: issue.message,
+        })),
+        requestId: request.id,
+      });
+    }
+
+    const pengguna = await this.service.registrasi(validasi.data);
+
+    const token = await reply.jwtSign({
+      sub: pengguna.id,
+      role: pengguna.role,
+    });
+
+    this.pasangCookie(reply, token);
+
+    return reply.code(201).send({
+      success: true,
+      message: "Registrasi berhasil.",
+      data: {
+        user: pengguna,
+      },
+      requestId: request.id,
+    });
+  }
+
+  // Menangani login pengguna.
+  async login(request: FastifyRequest, reply: FastifyReply) {
+    const validasi = loginSchema.safeParse(request.body);
+
+    if (!validasi.success) {
+      return reply.code(400).send({
+        success: false,
+        message: "Data login tidak valid.",
+        errors: validasi.error.issues.map((issue) => ({
+          field: issue.path.join("."),
+          message: issue.message,
+        })),
+        requestId: request.id,
+      });
+    }
+
+    const pengguna = await this.service.login(validasi.data);
+
+    const token = await reply.jwtSign({
+      sub: pengguna.id,
+      role: pengguna.role,
+    });
+
+    this.pasangCookie(reply, token);
+
+    return reply.code(200).send({
+      success: true,
+      message: "Login berhasil.",
+      data: {
+        user: pengguna,
+      },
+      requestId: request.id,
+    });
+  }
+
+  // Menangani logout pengguna.
+  async logout(request: FastifyRequest, reply: FastifyReply) {
+    this.hapusCookie(reply);
+
+    return reply.code(200).send({
+      success: true,
+      message: "Logout berhasil.",
+      requestId: request.id,
+    });
+  }
+
+  // Mengambil profil pengguna yang sedang login.
+  async ambilProfil(request: FastifyRequest, reply: FastifyReply) {
+    const userId = request.user.sub;
+
+    if (!userId) {
+      throw new AppError("Sesi pengguna tidak valid.", 401, "INVALID_SESSION");
+    }
+
+    const pengguna = await this.service.ambilProfil(userId);
+
+    return reply.code(200).send({
+      success: true,
+      data: {
+        user: pengguna,
+      },
+      requestId: request.id,
+    });
+  }
+}
+
+
+
+==========================================================================================
+FILE: src/modules/autentikasi/autentikasi.repository.ts
+==========================================================================================
+import type { PrismaClient } from "../../generated/prisma/client.js";
+
+const PUBLIC_USER_SELECT = {
+  id: true,
+  name: true,
+  email: true,
+  phone: true,
+  role: true,
+  createdAt: true,
+} as const;
+
+const AUTH_USER_SELECT = {
+  ...PUBLIC_USER_SELECT,
+  passwordHash: true,
+  isActive: true,
+} as const;
+
+export class AutentikasiRepository {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async cariUntukLogin(email: string) {
+    return this.prisma.user.findUnique({
+      where: { email },
+      select: AUTH_USER_SELECT,
+    });
+  }
+
+  async buatPengguna(input: {
+    name: string;
+    email: string;
+    passwordHash: string;
+    phone: string | null;
+  }) {
+    return this.prisma.user.create({
+      data: {
+        name: input.name,
+        email: input.email,
+        passwordHash: input.passwordHash,
+        phone: input.phone,
+        role: "CUSTOMER",
+      },
+      select: PUBLIC_USER_SELECT,
+    });
+  }
+
+  async cariPenggunaAktif(userId: string) {
+    return this.prisma.user.findUnique({
+      where: { id: userId },
+      select: AUTH_USER_SELECT,
+    });
+  }
+}
+
+
+
+==========================================================================================
+FILE: src/modules/autentikasi/autentikasi.routes.ts
+==========================================================================================
+import type {
+  FastifyPluginCallback,
+  FastifySchema,
+} from "fastify";
+
+import { AppError } from "../../shared/errors/app-error.js";
+
+import { AutentikasiService } from "./autentikasi.service.js";
+import { AutentikasiController } from "./autentikasi.controller.js";
+
+// ==========================================================
+// TIPE DOKUMENTASI SWAGGER
+// ==========================================================
+
+// Metadata tambahan untuk dokumentasi Swagger.
+type SchemaDokumentasi = FastifySchema & {
+  tags?: string[];
+  summary?: string;
+  description?: string;
+};
+
+// ==========================================================
+// SCHEMA REGISTRASI
+// ==========================================================
+
+// Dokumentasi endpoint registrasi pengguna.
+const schemaRegistrasi: SchemaDokumentasi = {
+  tags: ["Autentikasi"],
+  summary: "Mendaftarkan akun pengguna baru",
+  description:
+    "Membuat akun pengguna baru melalui proses registrasi.",
+};
+
+// ==========================================================
+// SCHEMA LOGIN
+// ==========================================================
+
+// Dokumentasi endpoint login pengguna.
+const schemaLogin: SchemaDokumentasi = {
+  tags: ["Autentikasi"],
+  summary: "Melakukan autentikasi pengguna",
+  description:
+    "Memverifikasi kredensial pengguna dan membuat sesi autentikasi.",
+};
+
+// ==========================================================
+// SCHEMA LOGOUT
+// ==========================================================
+
+// Dokumentasi endpoint logout pengguna.
+const schemaLogout: SchemaDokumentasi = {
+  tags: ["Autentikasi"],
+  summary: "Mengakhiri sesi autentikasi pengguna",
+  description:
+    "Mengakhiri sesi autentikasi pengguna yang sedang aktif.",
+};
+
+// ==========================================================
+// SCHEMA PROFIL PENGGUNA
+// ==========================================================
+
+// Dokumentasi endpoint profil pengguna.
+const schemaProfil: SchemaDokumentasi = {
+  tags: ["Autentikasi"],
+  summary: "Mengambil profil pengguna yang sedang login",
+  description:
+    "Mengambil informasi profil berdasarkan sesi autentikasi yang valid.",
+};
+
+// ==========================================================
+// ROUTE AUTENTIKASI
+// ==========================================================
+
+// Mendaftarkan seluruh route autentikasi.
+const autentikasiRoutes: FastifyPluginCallback = (
+  fastify,
+  _options,
+  done,
+) => {
+  // ========================================================
+  // 1. INISIALISASI DEPENDENCY
+  // ========================================================
+
+  // Menginisialisasi service autentikasi.
+  const service = new AutentikasiService(fastify.prisma);
+
+  // Menginisialisasi controller autentikasi.
+  const controller = new AutentikasiController(service);
+
+  // ========================================================
+  // 2. REGISTRASI PENGGUNA
+  // ========================================================
+
+  // POST /auth/register
+  fastify.post(
+    "/register",
+    {
+      config: {
+        rateLimit: {
+          max: 5,
+          timeWindow: "1 minute",
+        },
+      },
+
+      schema: schemaRegistrasi,
+    },
+    controller.registrasi.bind(controller),
+  );
+
+  // ========================================================
+  // 3. LOGIN PENGGUNA
+  // ========================================================
+
+  // POST /auth/login
+  fastify.post(
+    "/login",
+    {
+      config: {
+        rateLimit: {
+          max: 5,
+          timeWindow: "1 minute",
+        },
+      },
+
+      schema: schemaLogin,
+    },
+    controller.login.bind(controller),
+  );
+
+  // ========================================================
+  // 4. LOGOUT PENGGUNA
+  // ========================================================
+
+  // POST /auth/logout
+  fastify.post(
+    "/logout",
+    {
+      schema: schemaLogout,
+    },
+    controller.logout.bind(controller),
+  );
+
+  // ========================================================
+  // 5. PROFIL PENGGUNA
+  // ========================================================
+
+  // GET /auth/me
+  fastify.get(
+    "/me",
+    {
+      schema: schemaProfil,
+
+      preHandler: async (request): Promise<void> => {
+        try {
+          await request.jwtVerify({
+            onlyCookie: true,
+          });
+        } catch {
+          throw new AppError(
+            "Sesi pengguna tidak valid.",
+            401,
+            "INVALID_SESSION",
+          );
+        }
+      },
+    },
+    controller.ambilProfil.bind(controller),
+  );
+
+  // ========================================================
+  // 6. LOG REGISTRASI
+  // ========================================================
+
+  fastify.log.info(
+    "Route autentikasi berhasil didaftarkan.",
+  );
+
+  done();
+};
+
+export default autentikasiRoutes;
+
+
+
+==========================================================================================
+FILE: src/modules/autentikasi/autentikasi.schema.ts
+==========================================================================================
+import { z } from "zod";
+
+// Validasi email bersama untuk registrasi dan login.
+const emailSchema = z
+  .string()
+  .trim()
+  .max(191, "Email terlalu panjang.")
+  .pipe(
+    z.email({
+      error: "Format email tidak valid.",
+    }),
+  )
+  .transform((value) => value.toLowerCase());
+
+// Validasi registrasi pengguna baru.
+export const registrasiSchema = z.strictObject({
+  name: z
+    .string()
+    .trim()
+    .min(2, "Nama minimal 2 karakter.")
+    .max(100, "Nama maksimal 100 karakter."),
+
+  email: emailSchema,
+
+  password: z
+    .string()
+    .min(8, "Password minimal 8 karakter.")
+    .max(128, "Password maksimal 128 karakter."),
+
+  phone: z
+    .string()
+    .trim()
+    .min(8, "Nomor telepon minimal 8 karakter.")
+    .max(30, "Nomor telepon maksimal 30 karakter.")
+    .optional(),
+});
+
+// Validasi login pengguna.
+export const loginSchema = z.strictObject({
+  email: emailSchema,
+
+  password: z
+    .string()
+    .min(1, "Password wajib diisi.")
+    .max(128, "Password terlalu panjang."),
+});
+
+// Tipe input registrasi setelah validasi dan transformasi.
+export type RegistrasiInput = z.infer<typeof registrasiSchema>;
+
+// Tipe input login setelah validasi dan transformasi.
+export type LoginInput = z.infer<typeof loginSchema>;
+
+
+
+==========================================================================================
+FILE: src/modules/autentikasi/autentikasi.service.ts
+==========================================================================================
+import argon2 from "argon2";
+
+import type { PrismaClient } from "../../generated/prisma/client.js";
+
+import { AppError } from "../../shared/errors/app-error.js";
+
+import type { LoginInput, RegistrasiInput } from "./autentikasi.schema.js";
+
+import { AutentikasiRepository } from "./autentikasi.repository.js";
+
+// Tipe data pengguna yang aman dikembalikan ke frontend.
+export type PenggunaPublik = Awaited<
+  ReturnType<AutentikasiRepository["buatPengguna"]>
+>;
+
+// Tipe record autentikasi dari repository.
+type PenggunaAutentikasi = NonNullable<
+  Awaited<ReturnType<AutentikasiRepository["cariUntukLogin"]>>
+>;
+
+// Konfigurasi hashing password Argon2id.
+const OPSI_ARGON2ID = {
+  type: argon2.argon2id,
+  memoryCost: 19 * 1024,
+  timeCost: 2,
+  parallelism: 1,
+} as const;
+
+// Memeriksa konflik unique constraint Prisma.
+function merupakanKonflikUnik(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "P2002"
+  );
+}
+
+// Service utama autentikasi pengguna.
+export class AutentikasiService {
+  private readonly repository: AutentikasiRepository;
+
+  constructor(prisma: PrismaClient) {
+    this.repository = new AutentikasiRepository(prisma);
+  }
+
+  // Membuat hash password menggunakan Argon2id.
+  private async hashPassword(password: string): Promise<string> {
+    return argon2.hash(password, OPSI_ARGON2ID);
+  }
+
+  // Memverifikasi password terhadap hash database.
+  private async verifikasiPassword(
+    hash: string,
+    password: string,
+  ): Promise<boolean> {
+    try {
+      // Algoritma dan parameter dibaca dari encoded hash.
+      return await argon2.verify(hash, password);
+    } catch {
+      // Hash rusak atau tidak valid tidak boleh meloloskan login.
+      return false;
+    }
+  }
+
+  // Membentuk respons pengguna tanpa informasi sensitif.
+  private serialisasiPengguna(pengguna: PenggunaAutentikasi): PenggunaPublik {
+    return {
+      id: pengguna.id,
+      name: pengguna.name,
+      email: pengguna.email,
+      phone: pengguna.phone,
+      role: pengguna.role,
+      createdAt: pengguna.createdAt,
+    };
+  }
+
+  // Mendaftarkan akun pelanggan baru.
+  async registrasi(input: RegistrasiInput): Promise<PenggunaPublik> {
+    const email = input.email.trim().toLowerCase();
+
+    // Memastikan email belum digunakan.
+    const penggunaTerdaftar = await this.repository.cariUntukLogin(email);
+
+    if (penggunaTerdaftar) {
+      throw new AppError(
+        "Email sudah terdaftar.",
+        409,
+        "EMAIL_ALREADY_REGISTERED",
+      );
+    }
+
+    // Password tidak pernah disimpan dalam bentuk teks asli.
+    const passwordHash = await this.hashPassword(input.password);
+
+    try {
+      // Role pengguna baru ditentukan oleh repository sebagai CUSTOMER.
+      return await this.repository.buatPengguna({
+        name: input.name,
+        email,
+        passwordHash,
+        phone: input.phone ?? null,
+      });
+    } catch (error: unknown) {
+      // Menangani kemungkinan dua registrasi dengan email sama
+      // yang terjadi hampir bersamaan.
+      if (merupakanKonflikUnik(error)) {
+        throw new AppError(
+          "Email sudah terdaftar.",
+          409,
+          "EMAIL_ALREADY_REGISTERED",
+        );
+      }
+
+      throw error;
+    }
+  }
+
+  // Memverifikasi kredensial dan melakukan login.
+  async login(input: LoginInput): Promise<PenggunaPublik> {
+    const email = input.email.trim().toLowerCase();
+
+    const pengguna = await this.repository.cariUntukLogin(email);
+
+    // Menggunakan pesan yang sama untuk akun tidak tersedia,
+    // akun nonaktif, dan password yang salah.
+    if (!pengguna?.isActive) {
+      throw new AppError(
+        "Email atau password tidak valid.",
+        401,
+        "INVALID_CREDENTIALS",
+      );
+    }
+
+    const passwordValid = await this.verifikasiPassword(
+      pengguna.passwordHash,
+      input.password,
+    );
+
+    if (!passwordValid) {
+      throw new AppError(
+        "Email atau password tidak valid.",
+        401,
+        "INVALID_CREDENTIALS",
+      );
+    }
+
+    return this.serialisasiPengguna(pengguna);
+  }
+
+  // Mengambil profil pengguna yang sedang login.
+  async ambilProfil(userId: string): Promise<PenggunaPublik> {
+    const pengguna = await this.repository.cariPenggunaAktif(userId);
+
+    if (!pengguna?.isActive) {
+      throw new AppError("Sesi pengguna tidak valid.", 401, "INVALID_SESSION");
+    }
+
+    return this.serialisasiPengguna(pengguna);
+  }
+}
+
+export default AutentikasiService;
+

@@ -1,0 +1,5 @@
+{
+  "ignoreDependencies": [
+    "pino-pretty"
+  ]
+}

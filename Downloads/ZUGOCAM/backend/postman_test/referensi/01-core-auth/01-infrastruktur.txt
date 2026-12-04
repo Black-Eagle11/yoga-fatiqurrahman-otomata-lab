@@ -1,0 +1,1971 @@
+
+==========================================================================================
+FILE: src/app.ts
+==========================================================================================
+import Fastify from "fastify";
+
+import { env } from "./config/environment.js";
+
+import { daftarkanErrorHandler } from "./shared/errors/error-handler.js";
+
+// Plugin aplikasi.
+import keamananPlugin from "./plugins/keamanan.plugin.js";
+import databasePlugin from "./plugins/database.plugin.js";
+import autentikasiPlugin from "./plugins/autentikasi.plugin.js";
+import { storagePlugin } from "./plugins/storage.plugin.js";
+
+// Plugin tambahan.
+import multipartPlugin from "./plugins/multipart.plugin.js";
+import dokumentasiApiPlugin from "./plugins/dokumentasi-api.plugin.js";
+
+// Routes.
+import routes from "./routes/index.js";
+
+export function buildApp() {
+  const app = Fastify({
+    logger: {
+      level: env.NODE_ENV === "development" ? "debug" : "info",
+
+      // Mengatur transport log khusus development.
+      ...(env.NODE_ENV === "development"
+        ? {
+            transport: {
+              target: "pino-pretty",
+              options: {
+                colorize: true,
+                translateTime: "SYS:standard",
+                ignore: "pid,hostname",
+              },
+            },
+          }
+        : {}),
+
+      // Menyembunyikan informasi sensitif dari log.
+      redact: {
+        paths: [
+          "req.headers.authorization",
+          "req.headers.cookie",
+          "req.headers.set-cookie",
+          "res.headers.set-cookie",
+        ],
+        censor: "[REDACTED]",
+      },
+    },
+
+    // Mengaktifkan pencatatan request Fastify.
+    disableRequestLogging: false,
+  });
+
+  // Mendaftarkan error handler global.
+  daftarkanErrorHandler(app);
+
+  // Mendaftarkan plugin keamanan aplikasi.
+  app.register(keamananPlugin);
+
+  // Mengaktifkan dokumentasi OpenAPI dan Swagger UI.
+  // Plugin ini harus didaftarkan sebelum seluruh routes.
+  app.register(dokumentasiApiPlugin);
+
+  // Mengaktifkan fasilitas penerimaan file multipart.
+  // Plugin harus tersedia sebelum routes yang membutuhkan upload.
+  app.register(multipartPlugin);
+
+  // Menghubungkan aplikasi dengan database.
+  app.register(databasePlugin);
+
+  // Mengaktifkan autentikasi dan otorisasi.
+  app.register(autentikasiPlugin);
+
+  // Mengaktifkan layanan penyimpanan file.
+  app.register(storagePlugin);
+
+  // Mendaftarkan seluruh endpoint API.
+  app.register(routes, {
+    prefix: "/api/v1",
+  });
+
+  return app;
+}
+
+
+
+==========================================================================================
+FILE: src/server.ts
+==========================================================================================
+import { env } from "./config/environment.js";
+import { buildApp } from "./app.js";
+
+const app = buildApp();
+
+let sedangShutdown = false;
+
+async function shutdown(signal: NodeJS.Signals): Promise<void> {
+  if (sedangShutdown) return;
+
+  sedangShutdown = true;
+
+  app.log.info({ signal }, "Memulai graceful shutdown ZUGOCAM.");
+
+  try {
+    await app.close();
+    app.log.info("Backend ZUGOCAM berhasil dihentikan.");
+    process.exitCode = 0;
+  } catch (error) {
+    app.log.error({ err: error }, "Gagal melakukan shutdown.");
+    process.exitCode = 1;
+  }
+}
+
+process.once("SIGINT", () => void shutdown("SIGINT"));
+process.once("SIGTERM", () => void shutdown("SIGTERM"));
+
+try {
+  await app.listen({
+    host: env.HOST,
+    port: env.PORT,
+  });
+
+  app.log.info(
+    {
+      host: env.HOST,
+      port: env.PORT,
+      environment: env.NODE_ENV,
+    },
+    "Backend ZUGOCAM berhasil dijalankan.",
+  );
+} catch (error) {
+  app.log.error({ err: error }, "Backend ZUGOCAM gagal dijalankan.");
+
+  await app.close().catch(() => undefined);
+  process.exitCode = 1;
+}
+
+
+
+==========================================================================================
+FILE: src/config/environment.ts
+==========================================================================================
+
+import "dotenv/config";
+
+import { z } from "zod";
+
+// ==========================================================
+// KONSTANTA
+// ==========================================================
+
+const ukuranFileMaksimum = 50 * 1024 * 1024;
+
+const polaNamaHeaderHttp = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+// ==========================================================
+// SCHEMA VALIDASI UMUM
+// ==========================================================
+
+// Mengubah string kosong menjadi undefined.
+const optionalTrimmedStringSchema = z
+  .string()
+  .trim()
+  .optional()
+  .transform((value) => value || undefined);
+
+// Memvalidasi alamat email opsional.
+const optionalEmailSchema = optionalTrimmedStringSchema.pipe(
+  z.email({
+    error: "Format email tidak valid.",
+  }).optional(),
+);
+
+// Memvalidasi nama HTTP header opsional.
+const optionalHttpHeaderNameSchema = optionalTrimmedStringSchema
+  .pipe(
+    z
+      .string()
+      .regex(polaNamaHeaderHttp, "Nama HTTP header tidak valid.")
+      .optional(),
+  )
+  .transform((value) => value?.toLowerCase());
+
+// Memvalidasi kode pos Indonesia.
+const optionalKodePosSchema = optionalTrimmedStringSchema.pipe(
+  z
+    .string()
+    .regex(/^\d{5}$/, "Kode pos harus terdiri dari 5 digit.")
+    .optional(),
+);
+
+// ==========================================================
+// UTILITAS URL
+// ==========================================================
+
+// Menghapus seluruh garis miring di akhir string.
+function hapusGarisMiringAkhir(value: string): string {
+  let hasil = value;
+
+  while (hasil.endsWith("/")) {
+    hasil = hasil.slice(0, -1);
+  }
+
+  return hasil;
+}
+
+// Memeriksa apakah nilai merupakan path lokal storage.
+function adalahPathLokalStorage(value: string): boolean {
+  if (
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    value.includes("\\") ||
+    value.includes("?") ||
+    value.includes("#")
+  ) {
+    return false;
+  }
+
+  const bagianPath = value.split("/");
+
+  return bagianPath.every(
+    (bagian) => bagian !== "." && bagian !== "..",
+  );
+}
+
+// Memvalidasi URL CORS sebagai origin tanpa path tambahan.
+const corsOriginItemSchema = z
+  .url({
+    protocol: /^https?$/,
+    error: "CORS origin harus menggunakan HTTP atau HTTPS.",
+  })
+  .refine((value) => {
+    const url = new URL(value);
+
+    return (
+      !url.username &&
+      !url.password &&
+      url.pathname === "/" &&
+      !url.search &&
+      !url.hash
+    );
+  }, "CORS origin harus berupa origin tanpa kredensial, path, query, atau hash.")
+  .transform((value) => new URL(value).origin);
+
+// Memvalidasi URL publik storage.
+const storagePublicBaseUrlSchema = z
+  .string()
+  .trim()
+  .min(1, "URL publik storage wajib diisi.")
+  .refine((value) => {
+    if (adalahPathLokalStorage(value)) {
+      return true;
+    }
+
+    try {
+      const url = new URL(value);
+
+      return (
+        (url.protocol === "http:" || url.protocol === "https:") &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash
+      );
+    } catch {
+      return false;
+    }
+  }, "STORAGE_PUBLIC_BASE_URL harus berupa path lokal atau URL HTTP(S) yang valid tanpa kredensial, query, atau hash.")
+  .transform(hapusGarisMiringAkhir);
+
+// ==========================================================
+// SCHEMA DASAR ENVIRONMENT
+// ==========================================================
+
+const environmentSchemaDasar = z.object({
+  // ========================================================
+  // 1. KONFIGURASI APLIKASI
+  // ========================================================
+
+  NODE_ENV: z
+    .enum(["development", "test", "production"])
+    .default("development"),
+
+  HOST: z.string().trim().min(1, "HOST wajib diisi.").default("127.0.0.1"),
+
+  PORT: z.coerce
+    .number()
+    .int()
+    .min(1, "PORT minimal 1.")
+    .max(65535, "PORT maksimal 65535.")
+    .default(8080),
+
+  // ========================================================
+  // 2. KONFIGURASI DATABASE
+  // ========================================================
+
+  DATABASE_URL: z.string().trim().min(1, "DATABASE_URL wajib diisi."),
+
+  DATABASE_HOST: z
+    .string()
+    .trim()
+    .min(1, "DATABASE_HOST wajib diisi.")
+    .default("127.0.0.1"),
+
+  DATABASE_PORT: z.coerce
+    .number()
+    .int()
+    .min(1, "DATABASE_PORT minimal 1.")
+    .max(65535, "DATABASE_PORT maksimal 65535.")
+    .default(3306),
+
+  DATABASE_USER: z
+    .string()
+    .trim()
+    .min(1, "DATABASE_USER wajib diisi.")
+    .default("root"),
+
+  DATABASE_PASSWORD: z.string().default(""),
+
+  DATABASE_NAME: z
+    .string()
+    .trim()
+    .min(1, "DATABASE_NAME wajib diisi.")
+    .default("zugocam"),
+
+  // ========================================================
+  // 3. KONFIGURASI AUTENTIKASI
+  // ========================================================
+
+  JWT_SECRET: z
+    .string()
+    .trim()
+    .min(32, "JWT_SECRET minimal 32 karakter."),
+
+  JWT_EXPIRES_IN: z
+    .string()
+    .trim()
+    .min(1, "JWT_EXPIRES_IN wajib diisi.")
+    .default("1d"),
+
+  COOKIE_SECRET: z
+    .string()
+    .trim()
+    .min(32, "COOKIE_SECRET minimal 32 karakter."),
+
+  COOKIE_SECURE: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
+
+  COOKIE_SAME_SITE: z.enum(["strict", "lax", "none"]).default("lax"),
+
+  // ========================================================
+  // 4. KONFIGURASI CORS
+  // ========================================================
+
+  CORS_ORIGIN: z
+    .string()
+    .trim()
+    .default("http://localhost:3000")
+    .transform((value) =>
+      value
+        .split(",")
+        .map((origin) => origin.trim())
+        .filter(Boolean),
+    )
+    .pipe(
+      z
+        .array(corsOriginItemSchema)
+        .min(1, "Minimal harus ada satu CORS origin."),
+    ),
+
+  FRONTEND_URL: z
+    .url({
+      protocol: /^https?$/,
+      error: "FRONTEND_URL harus menggunakan HTTP atau HTTPS.",
+    })
+    .refine((value) => {
+      const url = new URL(value);
+
+      return !url.username && !url.password && !url.search && !url.hash;
+    }, "FRONTEND_URL tidak boleh mengandung kredensial, query, atau hash.")
+    .transform(hapusGarisMiringAkhir)
+    .default("http://localhost:3000"),
+
+  // ========================================================
+  // 5. KONFIGURASI PENYIMPANAN FILE
+  // ========================================================
+
+  STORAGE_LOCAL_DIRECTORY: z
+    .string()
+    .trim()
+    .min(1, "Direktori storage wajib diisi.")
+    .default("./storage/uploads"),
+
+  STORAGE_PUBLIC_BASE_URL: storagePublicBaseUrlSchema,
+
+  STORAGE_MAX_FILE_SIZE: z.coerce
+    .number()
+    .int()
+    .positive("Batas ukuran file harus lebih dari 0.")
+    .max(ukuranFileMaksimum, "Batas ukuran file maksimal 50 MB.")
+    .default(5 * 1024 * 1024),
+
+  // ========================================================
+  // 6. KONFIGURASI GEMINI AI
+  // ========================================================
+
+  GEMINI_API_KEY: optionalTrimmedStringSchema,
+
+  GEMINI_MODEL: z
+    .string()
+    .trim()
+    .min(1, "GEMINI_MODEL tidak boleh kosong.")
+    .default("gemini-3.8-flash"),
+
+  // ========================================================
+  // 7. KONFIGURASI PEMBAYARAN MIDTRANS
+  // ========================================================
+
+  MIDTRANS_SERVER_KEY: optionalTrimmedStringSchema,
+
+  MIDTRANS_CLIENT_KEY: optionalTrimmedStringSchema,
+
+  MIDTRANS_IS_PRODUCTION: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
+
+  // ========================================================
+  // 8. KONFIGURASI INTEGRASI BITESHIP
+  // ========================================================
+
+  BITESHIP_API_KEY: optionalTrimmedStringSchema,
+
+  BITESHIP_BASE_URL: z
+    .url({
+      protocol: /^https$/,
+      error: "BITESHIP_BASE_URL wajib menggunakan HTTPS.",
+    })
+    .refine((value) => {
+      const url = new URL(value);
+
+      return !url.username && !url.password && !url.search && !url.hash;
+    }, "BITESHIP_BASE_URL tidak boleh mengandung kredensial, query, atau hash.")
+    .transform(hapusGarisMiringAkhir)
+    .default("https://api.biteship.com"),
+
+  BITESHIP_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(1000, "Timeout Biteship minimal 1000 milidetik.")
+    .max(60000, "Timeout Biteship maksimal 60000 milidetik.")
+    .default(15000),
+
+  // ========================================================
+  // 9. KONFIGURASI WEBHOOK BITESHIP
+  // ========================================================
+
+  BITESHIP_WEBHOOK_SIGNATURE_KEY: optionalHttpHeaderNameSchema,
+
+  BITESHIP_WEBHOOK_SIGNATURE_SECRET: optionalTrimmedStringSchema,
+
+  // ========================================================
+  // 10. KONFIGURASI LOKASI ASAL PENGIRIMAN
+  // ========================================================
+
+  BITESHIP_ORIGIN_CONTACT_NAME: optionalTrimmedStringSchema,
+
+  BITESHIP_ORIGIN_CONTACT_PHONE: optionalTrimmedStringSchema,
+
+  BITESHIP_ORIGIN_CONTACT_EMAIL: optionalEmailSchema,
+
+  BITESHIP_ORIGIN_ADDRESS: optionalTrimmedStringSchema,
+
+  BITESHIP_ORIGIN_AREA_ID: optionalTrimmedStringSchema,
+
+  BITESHIP_ORIGIN_POSTAL_CODE: optionalKodePosSchema,
+});
+
+// Tipe data hasil validasi schema dasar.
+type EnvironmentDasar = z.output<typeof environmentSchemaDasar>;
+
+// Fungsi untuk menambahkan kesalahan validasi.
+type TambahKesalahan = (namaVariabel: string, pesan: string) => void;
+
+// ==========================================================
+// VALIDASI AUTENTIKASI
+// ==========================================================
+
+// Memastikan secret JWT dan cookie tidak menggunakan nilai yang sama.
+function validasiSecretAutentikasi(
+  environment: EnvironmentDasar,
+  tambahKesalahan: TambahKesalahan,
+): void {
+  if (environment.JWT_SECRET !== environment.COOKIE_SECRET) {
+    return;
+  }
+
+  tambahKesalahan(
+    "COOKIE_SECRET",
+    "COOKIE_SECRET harus berbeda dari JWT_SECRET.",
+  );
+}
+
+// Memvalidasi keamanan konfigurasi cookie.
+function validasiKeamananCookie(
+  environment: EnvironmentDasar,
+  tambahKesalahan: TambahKesalahan,
+): void {
+  if (
+    environment.NODE_ENV === "production" &&
+    !environment.COOKIE_SECURE
+  ) {
+    tambahKesalahan(
+      "COOKIE_SECURE",
+      "COOKIE_SECURE harus true ketika NODE_ENV production.",
+    );
+  }
+
+  if (
+    environment.COOKIE_SAME_SITE === "none" &&
+    !environment.COOKIE_SECURE
+  ) {
+    tambahKesalahan(
+      "COOKIE_SECURE",
+      "COOKIE_SECURE harus true ketika COOKIE_SAME_SITE none.",
+    );
+  }
+}
+
+// ==========================================================
+// VALIDASI URL PRODUCTION
+// ==========================================================
+
+// Memastikan frontend menggunakan HTTPS.
+function validasiFrontendProduction(
+  environment: EnvironmentDasar,
+  tambahKesalahan: TambahKesalahan,
+): void {
+  if (new URL(environment.FRONTEND_URL).protocol === "https:") {
+    return;
+  }
+
+  tambahKesalahan(
+    "FRONTEND_URL",
+    "FRONTEND_URL wajib menggunakan HTTPS di production.",
+  );
+}
+
+// Memastikan seluruh CORS origin menggunakan HTTPS.
+function validasiCorsProduction(
+  environment: EnvironmentDasar,
+  tambahKesalahan: TambahKesalahan,
+): void {
+  const memilikiOriginTidakAman = environment.CORS_ORIGIN.some(
+    (origin) => new URL(origin).protocol !== "https:",
+  );
+
+  if (!memilikiOriginTidakAman) {
+    return;
+  }
+
+  tambahKesalahan(
+    "CORS_ORIGIN",
+    "Seluruh CORS origin wajib menggunakan HTTPS di production.",
+  );
+}
+
+// Memastikan URL storage eksternal menggunakan HTTPS.
+function validasiStorageProduction(
+  environment: EnvironmentDasar,
+  tambahKesalahan: TambahKesalahan,
+): void {
+  if (adalahPathLokalStorage(environment.STORAGE_PUBLIC_BASE_URL)) {
+    return;
+  }
+
+  const storageUrl = new URL(environment.STORAGE_PUBLIC_BASE_URL);
+
+  if (storageUrl.protocol === "https:") {
+    return;
+  }
+
+  tambahKesalahan(
+    "STORAGE_PUBLIC_BASE_URL",
+    "URL storage publik eksternal wajib menggunakan HTTPS di production.",
+  );
+}
+
+// Menjalankan seluruh pemeriksaan URL production.
+function validasiUrlProduction(
+  environment: EnvironmentDasar,
+  tambahKesalahan: TambahKesalahan,
+): void {
+  if (environment.NODE_ENV !== "production") {
+    return;
+  }
+
+  validasiFrontendProduction(environment, tambahKesalahan);
+  validasiCorsProduction(environment, tambahKesalahan);
+  validasiStorageProduction(environment, tambahKesalahan);
+}
+
+// ==========================================================
+// VALIDASI MIDTRANS
+// ==========================================================
+
+// Memastikan konfigurasi kredensial Midtrans lengkap.
+function validasiMidtrans(
+  environment: EnvironmentDasar,
+  tambahKesalahan: TambahKesalahan,
+): void {
+  const serverKeyTersedia = Boolean(environment.MIDTRANS_SERVER_KEY);
+  const clientKeyTersedia = Boolean(environment.MIDTRANS_CLIENT_KEY);
+
+  if (serverKeyTersedia !== clientKeyTersedia) {
+    const namaVariabel = serverKeyTersedia
+      ? "MIDTRANS_CLIENT_KEY"
+      : "MIDTRANS_SERVER_KEY";
+
+    tambahKesalahan(
+      namaVariabel,
+      "MIDTRANS_SERVER_KEY dan MIDTRANS_CLIENT_KEY harus diisi bersamaan.",
+    );
+  }
+
+  if (
+    !environment.MIDTRANS_IS_PRODUCTION ||
+    (serverKeyTersedia && clientKeyTersedia)
+  ) {
+    return;
+  }
+
+  tambahKesalahan(
+    "MIDTRANS_IS_PRODUCTION",
+    "Kredensial Midtrans wajib tersedia ketika MIDTRANS_IS_PRODUCTION true.",
+  );
+}
+
+// ==========================================================
+// VALIDASI WEBHOOK BITESHIP
+// ==========================================================
+
+// Memastikan nama header dan secret webhook tersedia bersamaan.
+function validasiWebhookBiteship(
+  environment: EnvironmentDasar,
+  tambahKesalahan: TambahKesalahan,
+): void {
+  const signatureKeyTersedia = Boolean(
+    environment.BITESHIP_WEBHOOK_SIGNATURE_KEY,
+  );
+
+  const signatureSecretTersedia = Boolean(
+    environment.BITESHIP_WEBHOOK_SIGNATURE_SECRET,
+  );
+
+  if (signatureKeyTersedia === signatureSecretTersedia) {
+    return;
+  }
+
+  tambahKesalahan(
+    "BITESHIP_WEBHOOK_SIGNATURE_KEY",
+    "BITESHIP_WEBHOOK_SIGNATURE_KEY dan BITESHIP_WEBHOOK_SIGNATURE_SECRET harus diisi bersamaan.",
+  );
+}
+
+// ==========================================================
+// VALIDASI LOKASI BITESHIP
+// ==========================================================
+
+// Memastikan konfigurasi kontak asal pengiriman tersedia.
+function validasiLokasiAsalBiteship(
+  environment: EnvironmentDasar,
+  tambahKesalahan: TambahKesalahan,
+): void {
+  if (!environment.BITESHIP_API_KEY) {
+    return;
+  }
+
+  const konfigurasiWajib = [
+    {
+      nilai: environment.BITESHIP_ORIGIN_CONTACT_NAME,
+      variabel: "BITESHIP_ORIGIN_CONTACT_NAME",
+      pesan:
+        "Nama kontak asal wajib diisi ketika integrasi Biteship aktif.",
+    },
+    {
+      nilai: environment.BITESHIP_ORIGIN_CONTACT_PHONE,
+      variabel: "BITESHIP_ORIGIN_CONTACT_PHONE",
+      pesan:
+        "Nomor telepon kontak asal wajib diisi ketika integrasi Biteship aktif.",
+    },
+    {
+      nilai: environment.BITESHIP_ORIGIN_ADDRESS,
+      variabel: "BITESHIP_ORIGIN_ADDRESS",
+      pesan:
+        "Alamat asal wajib diisi ketika integrasi Biteship aktif.",
+    },
+  ] as const;
+
+  for (const konfigurasi of konfigurasiWajib) {
+    if (konfigurasi.nilai) {
+      continue;
+    }
+
+    tambahKesalahan(konfigurasi.variabel, konfigurasi.pesan);
+  }
+
+  if (
+    environment.BITESHIP_ORIGIN_AREA_ID ||
+    environment.BITESHIP_ORIGIN_POSTAL_CODE
+  ) {
+    return;
+  }
+
+  tambahKesalahan(
+    "BITESHIP_ORIGIN_AREA_ID",
+    "BITESHIP_ORIGIN_AREA_ID atau BITESHIP_ORIGIN_POSTAL_CODE wajib diisi ketika integrasi Biteship aktif.",
+  );
+}
+
+// ==========================================================
+// SCHEMA ENVIRONMENT FINAL
+// ==========================================================
+
+// Menjalankan seluruh kelompok pemeriksaan environment.
+const environmentSchema = environmentSchemaDasar.superRefine(
+  (environment, context) => {
+    const tambahKesalahan: TambahKesalahan = (namaVariabel, pesan) => {
+      context.addIssue({
+        code: "custom",
+        path: [namaVariabel],
+        message: pesan,
+      });
+    };
+
+    validasiSecretAutentikasi(environment, tambahKesalahan);
+    validasiKeamananCookie(environment, tambahKesalahan);
+    validasiUrlProduction(environment, tambahKesalahan);
+    validasiMidtrans(environment, tambahKesalahan);
+    validasiWebhookBiteship(environment, tambahKesalahan);
+    validasiLokasiAsalBiteship(environment, tambahKesalahan);
+  },
+);
+
+// ==========================================================
+// VALIDASI ENVIRONMENT
+// ==========================================================
+
+// Memvalidasi seluruh konfigurasi environment.
+const hasilValidasi = environmentSchema.safeParse(process.env);
+
+if (!hasilValidasi.success) {
+  // Menyusun detail kesalahan tanpa menampilkan nilai rahasia.
+  const detailKesalahan = hasilValidasi.error.issues
+    .map((issue) => {
+      const namaVariabel =
+        issue.path.length > 0
+          ? issue.path.join(".")
+          : "ENVIRONMENT";
+
+      return `${namaVariabel}: ${issue.message}`;
+    })
+    .join("\n");
+
+  throw new Error(
+    `Konfigurasi environment tidak valid:\n${detailKesalahan}`,
+  );
+}
+
+// ==========================================================
+// EXPORT ENVIRONMENT
+// ==========================================================
+
+// Mengekspor konfigurasi aplikasi yang telah tervalidasi.
+export const env = hasilValidasi.data;
+
+// Mengekspor tipe konfigurasi environment.
+export type Environment = z.infer<typeof environmentSchema>;
+
+
+
+==========================================================================================
+FILE: src/routes/index.ts
+==========================================================================================
+
+import type {
+  FastifyPluginCallback,
+  FastifySchema,
+} from "fastify";
+
+import autentikasiRoutes from "../modules/autentikasi/autentikasi.routes.js";
+import penggunaRoutes from "../modules/pengguna/pengguna.routes.js";
+
+import produkRoutes from "../modules/produk/produk.routes.js";
+import { produkAdminRoutesPlugin } from "../modules/produk/produk.admin.routes.js";
+
+import kategoriRoutes from "../modules/kategori/kategori.routes.js";
+import { kategoriAdminRoutesPlugin } from "../modules/kategori/kategori.admin.routes.js";
+
+import pencarianRoutes from "../modules/pencarian/pencarian.routes.js";
+import perbandinganProdukRoutes from "../modules/perbandingan-produk/perbandingan-produk.routes.js";
+
+import keranjangRoutes from "../modules/keranjang/keranjang.routes.js";
+import wishlistRoutes from "../modules/wishlist/wishlist.routes.js";
+import checkoutRoutes from "../modules/checkout/checkout.routes.js";
+
+import stokRoutes from "../modules/stok/stok.routes.js";
+import pesananRoutes from "../modules/pesanan/pesanan.routes.js";
+import { pesananAdminRoutesPlugin } from "../modules/pesanan/pesanan.admin.routes.js";
+
+import returRefundRoutes from "../modules/retur-refund/retur-refund.routes.js";
+import { returRefundAdminRoutesPlugin } from "../modules/retur-refund/retur-refund.admin.routes.js";
+
+import { ulasanRoutesPlugin } from "../modules/ulasan/ulasan.routes.js";
+import { ulasanAdminRoutesPlugin } from "../modules/ulasan/ulasan.admin.routes.js";
+
+import pengirimanRoutes from "../modules/pengiriman/pengiriman.routes.js";
+import { pengirimanAdminRoutesPlugin } from "../modules/pengiriman/pengiriman.admin.routes.js";
+import pengirimanWebhookRoutes from "../modules/pengiriman/pengiriman.webhook.routes.js";
+
+import pembayaranRoutes from "../modules/pembayaran/pembayaran.routes.js";
+import pembayaranWebhookRoutes from "../modules/pembayaran/webhook.routes.js";
+
+import pembayaranQrisRoutes from "../modules/pembayaran-qris/pembayaran-qris.routes.js";
+import { pembayaranQrisAdminRoutesPlugin } from "../modules/pembayaran-qris/pembayaran-qris.admin.routes.js";
+
+import promoRoutes from "../modules/promo/promo.routes.js";
+import promoAdminRoutes from "../modules/promo/promo.admin.routes.js";
+
+import dashboardRoutes from "../modules/dashboard/dashboard.routes.js";
+import artikelRoutes from "../modules/artikel/artikel.routes.js";
+
+import faqRoutes from "../modules/faq/faq.routes.js";
+import { faqAdminRoutesPlugin } from "../modules/faq/faq.admin.routes.js";
+
+import klaimGaransiRoutes from "../modules/klaim-garansi/klaim-garansi.routes.js";
+import { klaimGaransiAdminRoutesPlugin } from "../modules/klaim-garansi/klaim-garansi.admin.routes.js";
+
+import newsletterRoutes from "../modules/newsletter/newsletter.routes.js";
+import aiRoutes from "../modules/ai/ai.routes.js";
+
+// Metadata tambahan untuk dokumentasi Swagger.
+type SchemaDokumentasi = FastifySchema & {
+  tags?: string[];
+  summary?: string;
+  description?: string;
+};
+
+// Informasi utama REST API.
+const INFORMASI_API = {
+  name: "ZUGOCAM API",
+  version: "1.0.0",
+  apiVersion: "v1",
+  baseUrl: "/api/v1",
+} as const;
+
+// Daftar seluruh kelompok endpoint API.
+const DAFTAR_ENDPOINT_API = {
+  health: "/api/v1/health",
+  readiness: "/api/v1/ready",
+
+  authentication: "/api/v1/auth",
+  users: "/api/v1/users",
+
+  products: "/api/v1/products",
+  productManagement: "/api/v1/admin/products",
+
+  categories: "/api/v1/categories",
+  categoryManagement: "/api/v1/admin/categories",
+
+  search: "/api/v1/search",
+  productComparison: "/api/v1/product-comparison",
+
+  cart: "/api/v1/cart",
+  wishlist: "/api/v1/wishlist",
+  checkout: "/api/v1/checkout",
+
+  stockManagement: "/api/v1/admin/stocks",
+
+  orders: "/api/v1/orders",
+  orderManagement: "/api/v1/admin/orders",
+
+  returns: "/api/v1/returns",
+  returnManagement: "/api/v1/admin/returns",
+
+  payments: "/api/v1/payments",
+  paymentWebhook: "/api/v1/payments/webhook",
+
+  qrisPayments: "/api/v1/payments/qris",
+  qrisPaymentInstructions: "/api/v1/payments/qris/:orderNumber",
+  qrisPaymentManagement: "/api/v1/admin/payments/qris",
+  qrisConfiguration: "/api/v1/admin/payments/qris/configuration",
+  qrisConfigurationImage: "/api/v1/admin/payments/qris/configuration/image",
+  qrisPaymentVerification: "/api/v1/admin/payments/qris/:paymentId/verify",
+
+  reviews: "/api/v1/reviews",
+  reviewManagement: "/api/v1/admin/reviews",
+
+  shipping: "/api/v1/shipping",
+  shippingManagement: "/api/v1/admin/shipping",
+  shippingWebhook: "/api/v1/webhooks/biteship",
+
+  warrantyClaims: "/api/v1/warranty-claims",
+  warrantyClaimManagement: "/api/v1/admin/warranty-claims",
+
+  promotions: "/api/v1/promos",
+  promotionManagement: "/api/v1/admin/promos",
+
+  dashboard: "/api/v1/admin/dashboard",
+  articles: "/api/v1/articles",
+
+  faqs: "/api/v1/faqs",
+  faqManagement: "/api/v1/admin/faqs",
+
+  newsletter: "/api/v1/newsletter",
+  ai: "/api/v1/ai",
+} as const;
+
+// Jumlah kelompok modul bisnis yang didaftarkan.
+// Webhook pengiriman dihitung sebagai endpoint infrastruktur terpisah.
+const TOTAL_KELOMPOK_MODUL = 23;
+
+// Schema informasi REST API.
+const schemaInformasiApi: SchemaDokumentasi = {
+  tags: ["Sistem"],
+  summary: "Mengambil informasi REST API",
+  description:
+    "Mengambil informasi umum ZUGOCAM API, versi aplikasi, base URL, dan daftar kelompok endpoint yang tersedia.",
+
+  response: {
+    200: {
+      type: "object",
+      properties: {
+        success: {
+          type: "boolean",
+        },
+
+        name: {
+          type: "string",
+        },
+
+        version: {
+          type: "string",
+        },
+
+        apiVersion: {
+          type: "string",
+        },
+
+        baseUrl: {
+          type: "string",
+        },
+
+        description: {
+          type: "string",
+        },
+
+        endpoints: {
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
+        },
+
+        requestId: {
+          type: "string",
+        },
+      },
+    },
+  },
+};
+
+// Schema health check.
+const schemaHealthCheck: SchemaDokumentasi = {
+  tags: ["Sistem"],
+  summary: "Memeriksa kesehatan aplikasi",
+  description:
+    "Memeriksa apakah proses backend ZUGOCAM masih berjalan dan memberikan informasi uptime aplikasi.",
+
+  response: {
+    200: {
+      type: "object",
+      properties: {
+        success: {
+          type: "boolean",
+        },
+
+        status: {
+          type: "string",
+        },
+
+        service: {
+          type: "string",
+        },
+
+        timestamp: {
+          type: "string",
+          format: "date-time",
+        },
+
+        uptimeSeconds: {
+          type: "number",
+        },
+
+        requestId: {
+          type: "string",
+        },
+      },
+    },
+  },
+};
+
+// Schema readiness check.
+const schemaReadinessCheck: SchemaDokumentasi = {
+  tags: ["Sistem"],
+  summary: "Memeriksa kesiapan aplikasi",
+  description:
+    "Memeriksa kesiapan backend menerima request dengan melakukan pemeriksaan koneksi database. Menghasilkan HTTP 503 apabila database tidak tersedia.",
+
+  response: {
+    200: {
+      type: "object",
+      properties: {
+        success: {
+          type: "boolean",
+        },
+
+        status: {
+          type: "string",
+        },
+
+        checks: {
+          type: "object",
+          properties: {
+            database: {
+              type: "string",
+            },
+          },
+        },
+
+        service: {
+          type: "string",
+        },
+
+        timestamp: {
+          type: "string",
+          format: "date-time",
+        },
+
+        requestId: {
+          type: "string",
+        },
+      },
+    },
+
+    503: {
+      type: "object",
+      properties: {
+        success: {
+          type: "boolean",
+        },
+
+        status: {
+          type: "string",
+        },
+
+        checks: {
+          type: "object",
+          properties: {
+            database: {
+              type: "string",
+            },
+          },
+        },
+
+        service: {
+          type: "string",
+        },
+
+        timestamp: {
+          type: "string",
+          format: "date-time",
+        },
+
+        requestId: {
+          type: "string",
+        },
+      },
+    },
+  },
+};
+
+// Registrasi seluruh endpoint utama ZUGOCAM.
+const routes: FastifyPluginCallback = (
+  fastify,
+  _options,
+  done,
+) => {
+  // 1. Informasi REST API.
+  fastify.get(
+    "/",
+    {
+      schema: schemaInformasiApi,
+    },
+    (request) => ({
+      success: true,
+      ...INFORMASI_API,
+      description: "REST API untuk platform e-commerce ZUGOCAM.",
+      endpoints: DAFTAR_ENDPOINT_API,
+      requestId: request.id,
+    }),
+  );
+
+  // 2. Health check.
+  fastify.get(
+    "/health",
+    {
+      schema: schemaHealthCheck,
+    },
+    (request) => ({
+      success: true,
+      status: "ok",
+      service: "zugocam-api",
+      timestamp: new Date().toISOString(),
+      uptimeSeconds: process.uptime(),
+      requestId: request.id,
+    }),
+  );
+
+  // 3. Readiness check.
+  fastify.get(
+    "/ready",
+    {
+      schema: schemaReadinessCheck,
+    },
+    async (request, reply) => {
+      try {
+        const hasilPemeriksaan =
+          await fastify.prisma.$queryRaw<unknown[]>`
+            SELECT 1
+          `;
+
+        if (
+          !Array.isArray(hasilPemeriksaan) ||
+          hasilPemeriksaan.length === 0
+        ) {
+          throw new Error(
+            "Pemeriksaan koneksi database tidak menghasilkan data.",
+          );
+        }
+
+        return reply.code(200).send({
+          success: true,
+          status: "ready",
+
+          checks: {
+            database: "up",
+          },
+
+          service: "zugocam-api",
+          timestamp: new Date().toISOString(),
+          requestId: request.id,
+        });
+      } catch (error_: unknown) {
+        request.log.error(
+          {
+            err: error_,
+          },
+          "Pemeriksaan readiness database gagal.",
+        );
+
+        return reply.code(503).send({
+          success: false,
+          status: "not_ready",
+
+          checks: {
+            database: "down",
+          },
+
+          service: "zugocam-api",
+          timestamp: new Date().toISOString(),
+          requestId: request.id,
+        });
+      }
+    },
+  );
+
+  // 4. Modul autentikasi.
+  fastify.register(autentikasiRoutes, {
+    prefix: "/auth",
+  });
+
+  // 5. Modul pengguna.
+  fastify.register(penggunaRoutes, {
+    prefix: "/users",
+  });
+
+  // 6. Modul produk.
+  fastify.register(produkRoutes, {
+    prefix: "/products",
+  });
+
+  fastify.register(produkAdminRoutesPlugin, {
+    prefix: "/admin/products",
+  });
+
+  // 7. Modul kategori.
+  fastify.register(kategoriRoutes, {
+    prefix: "/categories",
+  });
+
+  fastify.register(kategoriAdminRoutesPlugin, {
+    prefix: "/admin/categories",
+  });
+
+  // 8. Modul pencarian.
+  fastify.register(pencarianRoutes, {
+    prefix: "/search",
+  });
+
+  // 9. Modul perbandingan produk.
+  fastify.register(perbandinganProdukRoutes, {
+    prefix: "/product-comparison",
+  });
+
+  // 10. Modul keranjang.
+  fastify.register(keranjangRoutes, {
+    prefix: "/cart",
+  });
+
+  // 11. Modul wishlist.
+  fastify.register(wishlistRoutes, {
+    prefix: "/wishlist",
+  });
+
+  // 12. Modul checkout.
+  fastify.register(checkoutRoutes, {
+    prefix: "/checkout",
+  });
+
+  // 13. Modul stok.
+  fastify.register(stokRoutes, {
+    prefix: "/admin/stocks",
+  });
+
+  // 14. Modul pesanan.
+  fastify.register(pesananRoutes, {
+    prefix: "/orders",
+  });
+
+  fastify.register(pesananAdminRoutesPlugin, {
+    prefix: "/admin/orders",
+  });
+
+  // 15. Modul retur dan refund.
+  fastify.register(returRefundRoutes, {
+    prefix: "/returns",
+  });
+
+  fastify.register(returRefundAdminRoutesPlugin, {
+    prefix: "/admin/returns",
+  });
+
+  // 16. Modul ulasan.
+  fastify.register(ulasanRoutesPlugin, {
+    prefix: "/reviews",
+  });
+
+  fastify.register(ulasanAdminRoutesPlugin, {
+    prefix: "/admin/reviews",
+  });
+
+  // 17. Modul pengiriman.
+  fastify.register(pengirimanRoutes, {
+    prefix: "/shipping",
+  });
+
+  fastify.register(pengirimanAdminRoutesPlugin, {
+    prefix: "/admin/shipping",
+  });
+
+  // 18. Modul pembayaran Midtrans dan pembayaran umum.
+  fastify.register(pembayaranRoutes);
+
+  fastify.register(pembayaranWebhookRoutes);
+
+  // 19. Modul pembayaran QRIS manual.
+  fastify.register(pembayaranQrisRoutes, {
+    prefix: "/payments/qris",
+  });
+
+  fastify.register(pembayaranQrisAdminRoutesPlugin, {
+    prefix: "/admin/payments/qris",
+  });
+
+  // 20. Modul promo.
+  fastify.register(promoRoutes, {
+    prefix: "/promos",
+  });
+
+  fastify.register(promoAdminRoutes, {
+    prefix: "/admin/promos",
+  });
+
+  // 21. Modul dashboard.
+  fastify.register(dashboardRoutes, {
+    prefix: "/admin",
+  });
+
+  // 22. Modul artikel.
+  fastify.register(artikelRoutes, {
+    prefix: "/articles",
+  });
+
+  // 23. Modul FAQ.
+  fastify.register(faqRoutes, {
+    prefix: "/faqs",
+  });
+
+  fastify.register(faqAdminRoutesPlugin, {
+    prefix: "/admin/faqs",
+  });
+
+  // 24. Modul klaim garansi.
+  fastify.register(klaimGaransiRoutes, {
+    prefix: "/warranty-claims",
+  });
+
+  fastify.register(klaimGaransiAdminRoutesPlugin, {
+    prefix: "/admin/warranty-claims",
+  });
+
+  // 25. Modul newsletter.
+  fastify.register(newsletterRoutes, {
+    prefix: "/newsletter",
+  });
+
+  // 26. Modul AI.
+  fastify.register(aiRoutes, {
+    prefix: "/ai",
+  });
+
+  // Webhook pengiriman Biteship.
+  // Path internal plugin adalah /biteship.
+  fastify.register(pengirimanWebhookRoutes, {
+    prefix: "/webhooks",
+  });
+
+  // Mencatat jumlah kelompok modul bisnis yang didaftarkan.
+  fastify.log.info(
+    {
+      totalModuleGroups: TOTAL_KELOMPOK_MODUL,
+    },
+    "Seluruh grup modul utama ZUGOCAM berhasil didaftarkan.",
+  );
+
+  done();
+};
+
+export default routes;
+
+
+
+==========================================================================================
+FILE: src/lib/prisma.ts
+==========================================================================================
+import { PrismaMariaDb } from "@prisma/adapter-mariadb";
+import { PrismaClient } from "../generated/prisma/client.js";
+
+import { env } from "../config/environment.js";
+
+const globalForPrisma = globalThis as typeof globalThis & {
+  zugocamPrisma?: PrismaClient;
+};
+
+function buatAdapterDatabase(): PrismaMariaDb {
+  return new PrismaMariaDb({
+    host: env.DATABASE_HOST,
+    port: env.DATABASE_PORT,
+    user: env.DATABASE_USER,
+    password: env.DATABASE_PASSWORD,
+    database: env.DATABASE_NAME,
+    connectionLimit: 5,
+  });
+}
+
+function buatPrismaClient(): PrismaClient {
+  const adapter = buatAdapterDatabase();
+
+  return new PrismaClient({
+    adapter,
+    log: env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
+  });
+}
+
+export const prisma = globalForPrisma.zugocamPrisma ?? buatPrismaClient();
+
+if (env.NODE_ENV !== "production") {
+  globalForPrisma.zugocamPrisma = prisma;
+}
+
+
+
+==========================================================================================
+FILE: src/plugins/autentikasi.plugin.ts
+==========================================================================================
+import fp from "fastify-plugin";
+import type { FastifyPluginAsync } from "fastify";
+
+import jwt from "@fastify/jwt";
+
+import { env } from "../config/environment.js";
+
+const autentikasiPlugin: FastifyPluginAsync = async (fastify) => {
+  await fastify.register(jwt, {
+    secret: env.JWT_SECRET,
+
+    sign: {
+      expiresIn: env.JWT_EXPIRES_IN,
+    },
+
+    cookie: {
+      cookieName: "zugocam_token",
+      signed: false,
+    },
+  });
+
+  fastify.log.info("Plugin autentikasi JWT berhasil diinisialisasi.");
+};
+
+export default fp(autentikasiPlugin, {
+  name: "zugocam-authentication",
+  dependencies: ["zugocam-security"],
+});
+
+
+
+==========================================================================================
+FILE: src/plugins/database.plugin.ts
+==========================================================================================
+import fp from "fastify-plugin";
+import type { FastifyPluginAsync } from "fastify";
+
+import { prisma } from "../lib/prisma.js";
+
+const databasePlugin: FastifyPluginAsync = async (fastify) => {
+  fastify.decorate("prisma", prisma);
+
+  try {
+    await prisma.$connect();
+
+    fastify.log.info("Koneksi Prisma ke MySQL berhasil.");
+  } catch (error) {
+    fastify.log.error({ err: error }, "Gagal menghubungkan Prisma ke MySQL.");
+
+    throw error;
+  }
+
+  fastify.addHook("onClose", async () => {
+    await prisma.$disconnect();
+
+    fastify.log.info("Koneksi Prisma berhasil ditutup.");
+  });
+};
+
+export default fp(databasePlugin, {
+  name: "zugocam-database",
+});
+
+
+
+==========================================================================================
+FILE: src/plugins/keamanan.plugin.ts
+==========================================================================================
+import fp from "fastify-plugin";
+import type { FastifyPluginAsync } from "fastify";
+
+import cors from "@fastify/cors";
+import cookie from "@fastify/cookie";
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
+
+import { env } from "../config/environment.js";
+
+const keamananPlugin: FastifyPluginAsync = async (fastify) => {
+  // Mengatur akses lintas origin.
+  await fastify.register(cors, {
+    origin: env.CORS_ORIGIN,
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  });
+
+  // Mengaktifkan HTTP security headers.
+  await fastify.register(helmet);
+
+  // Mengaktifkan parsing dan pengelolaan cookie.
+  await fastify.register(cookie, {
+    secret: env.COOKIE_SECRET,
+  });
+
+  // Membatasi jumlah request.
+  await fastify.register(rateLimit, {
+    max: 100,
+    timeWindow: "1 minute",
+  });
+
+  fastify.log.info("Plugin keamanan ZUGOCAM berhasil diinisialisasi.");
+};
+
+export default fp(keamananPlugin, {
+  name: "zugocam-security",
+});
+
+
+
+==========================================================================================
+FILE: src/plugins/dokumentasi-api.plugin.ts
+==========================================================================================
+
+import swagger from "@fastify/swagger";
+import swaggerUi from "@fastify/swagger-ui";
+import fp from "fastify-plugin";
+
+import type { FastifyPluginAsync } from "fastify";
+
+// ==========================================================
+// INFORMASI API
+// ==========================================================
+
+// Mengatur identitas dan deskripsi REST API ZUGOCAM.
+const INFORMASI_API = {
+  JUDUL: "ZUGOCAM API",
+  VERSI: "1.0.0",
+
+  DESKRIPSI: `
+    REST API untuk platform e-commerce ZUGOCAM.
+
+    API menyediakan layanan autentikasi, pengelolaan pengguna,
+    katalog produk, kategori, pencarian, perbandingan produk,
+    keranjang belanja, wishlist, checkout, manajemen stok,
+    pesanan, retur dan refund, ulasan produk, pembayaran,
+    pembayaran QRIS manual, pengiriman, promosi, klaim garansi,
+    artikel, FAQ, newsletter, dashboard administrator, dan asisten AI.
+
+    FITUR PELANGGAN
+
+    Fitur pelanggan mencakup:
+    - Registrasi, login, logout, dan pengelolaan akun.
+    - Pengelolaan profil dan alamat pengiriman.
+    - Pencarian dan perbandingan produk kamera.
+    - Penyimpanan produk favorit melalui wishlist.
+    - Pengelolaan keranjang dan proses checkout.
+    - Pembuatan pesanan dan pemilihan metode pembayaran.
+    - Pengambilan instruksi pembayaran QRIS.
+    - Penampilan gambar QRIS merchant dan nominal pembayaran.
+    - Pemeriksaan batas waktu pembayaran.
+    - Pelacakan status pembayaran dan pesanan.
+    - Pelacakan status pengiriman.
+    - Pengajuan retur dan permintaan pengembalian dana.
+    - Pengunggahan lampiran pendukung permintaan retur.
+    - Pemeriksaan status permintaan retur dan refund.
+    - Pemberian ulasan setelah pesanan selesai.
+    - Pengajuan klaim garansi.
+    - Akses artikel dan informasi FAQ.
+    - Pendaftaran newsletter.
+    - Penggunaan asisten AI Eza.
+
+    FITUR ADMINISTRATOR
+
+    Fitur administrator mencakup:
+    - Pengelolaan katalog produk dan kategori.
+    - Pengelolaan stok dan riwayat pergerakan stok.
+    - Pengelolaan pesanan pelanggan.
+    - Pemeriksaan dan pengelolaan permintaan retur.
+    - Persetujuan atau penolakan permintaan retur.
+    - Pencatatan penerimaan dan pemeriksaan barang retur.
+    - Pencatatan hasil pemrosesan refund.
+    - Moderasi dan publikasi ulasan produk.
+    - Pengelolaan promosi dan kode promo.
+    - Pengelolaan dashboard operasional.
+    - Pengelolaan pengiriman.
+    - Pengelolaan klaim garansi.
+    - Pengelolaan artikel dan FAQ.
+    - Pengelolaan konfigurasi QRIS merchant.
+    - Pengunggahan dan pembaruan gambar QRIS merchant.
+    - Pengaturan instruksi pembayaran QRIS.
+    - Aktivasi dan penonaktifan metode pembayaran QRIS.
+    - Verifikasi transaksi pembayaran QRIS secara manual.
+
+    METODE PEMBAYARAN
+
+    Metode pembayaran yang didukung:
+    - MIDTRANS untuk pemrosesan pembayaran melalui penyedia.
+    - QRIS_MANUAL menggunakan QRIS statis merchant.
+    - TRANSFER_MANUAL melalui verifikasi administrator.
+    - COD untuk pembayaran ketika pesanan diterima.
+
+    PEMBAYARAN QRIS MANUAL
+
+    Alur pembayaran QRIS:
+    - Administrator mengunggah gambar QRIS merchant.
+    - Administrator mengatur informasi dan instruksi merchant.
+    - Pelanggan memilih QRIS pada proses checkout.
+    - Backend membuat pesanan dan reservasi stok.
+    - Pelanggan mengambil instruksi pembayaran QRIS.
+    - Pelanggan melakukan pembayaran melalui aplikasi pembayaran.
+    - Administrator memeriksa transaksi melalui aplikasi atau dashboard merchant.
+    - Administrator mengonfirmasi pembayaran melalui endpoint verifikasi.
+    - Pembayaran dan pesanan diperbarui secara transaksional.
+
+    Gambar bukti pembayaran dari pelanggan tidak secara otomatis
+    dianggap sebagai bukti transaksi yang telah diterima.
+
+    INTEGRASI EKSTERNAL
+
+    Integrasi eksternal mencakup:
+    - Midtrans untuk pembayaran dan notifikasi transaksi.
+    - Biteship untuk pengiriman dan pelacakan paket.
+    - Penyimpanan file melalui StorageProvider.
+
+    KEAMANAN API
+
+    Autentikasi menggunakan JWT melalui HttpOnly Cookie
+    dengan nama zugocam_token.
+
+    Backend memverifikasi token melalui cookie
+    dan menerapkan pemeriksaan autentikasi serta otorisasi
+    pada endpoint yang memerlukan perlindungan.
+
+    Endpoint konfigurasi dan verifikasi pembayaran QRIS
+    hanya dapat diakses oleh administrator yang berwenang.
+
+    Seluruh endpoint utama aplikasi menggunakan prefix /api/v1.
+  `.trim(),
+} as const;
+
+// ==========================================================
+// KONFIGURASI SWAGGER UI
+// ==========================================================
+
+// Mengatur alamat dan tampilan Swagger UI.
+const KONFIGURASI_SWAGGER_UI = {
+  PREFIX: "/documentation",
+  EKSPANSI_DOKUMENTASI: "list",
+} as const;
+
+// ==========================================================
+// TAG DOKUMENTASI
+// ==========================================================
+
+// Mengelompokkan endpoint berdasarkan modul bisnis.
+const TAG_DOKUMENTASI = [
+  // 1. Sistem.
+  {
+    name: "Sistem",
+    description:
+      "Informasi aplikasi, pemeriksaan kesehatan, dan kesiapan layanan.",
+  },
+
+  // 2. Autentikasi dan pengguna.
+  {
+    name: "Autentikasi",
+    description:
+      "Registrasi, login, logout, dan pengelolaan autentikasi pengguna.",
+  },
+  {
+    name: "Pengguna",
+    description:
+      "Pengelolaan profil, alamat, dan informasi akun pengguna.",
+  },
+
+  // 3. Produk dan kategori.
+  {
+    name: "Produk",
+    description:
+      "Katalog produk kamera, perlengkapan, dan informasi produk.",
+  },
+  {
+    name: "Admin - Produk",
+    description:
+      "Pengelolaan katalog, stok, harga, dan gambar produk oleh administrator.",
+  },
+  {
+    name: "Kategori",
+    description:
+      "Katalog kategori dan pengelompokan produk.",
+  },
+  {
+    name: "Admin - Kategori",
+    description:
+      "Pengelolaan kategori produk oleh administrator.",
+  },
+
+  // 4. Pencarian dan perbandingan.
+  {
+    name: "Pencarian",
+    description:
+      "Pencarian produk, saran pencarian, dan informasi katalog.",
+  },
+  {
+    name: "Perbandingan Produk",
+    description:
+      "Membandingkan dua sampai empat produk berdasarkan harga, merek, kategori, stok, dimensi, masa garansi, dan spesifikasi produk.",
+  },
+
+  // 5. Keranjang, wishlist, dan checkout.
+  {
+    name: "Keranjang",
+    description:
+      "Pengelolaan keranjang belanja pelanggan, penambahan produk, perubahan kuantitas, dan penghapusan item.",
+  },
+  {
+    name: "Wishlist",
+    description:
+      "Pengelolaan daftar produk favorit pelanggan, penambahan produk, pengambilan wishlist, penghapusan item, dan pengosongan wishlist.",
+  },
+  {
+    name: "Checkout",
+    description:
+      "Ringkasan checkout, validasi keranjang, pemeriksaan ketersediaan stok, perhitungan tarif pengiriman, pemilihan metode pembayaran, dan pembuatan pesanan pelanggan.",
+  },
+
+  // 6. Stok.
+  {
+    name: "Admin - Stok",
+    description:
+      "Pengelolaan persediaan produk, penyesuaian stok, reservasi stok, dan riwayat pergerakan stok oleh administrator.",
+  },
+
+  // 7. Pesanan.
+  {
+    name: "Pesanan",
+    description:
+      "Pembuatan, pemeriksaan, pembatalan, dan riwayat pesanan pelanggan.",
+  },
+  {
+    name: "Admin - Pesanan",
+    description:
+      "Pengelolaan pesanan, pemeriksaan transaksi, validasi pembayaran, dan pembaruan status pesanan.",
+  },
+
+  // 8. Retur dan refund.
+  {
+    name: "Retur dan Refund",
+    description:
+      "Pengajuan retur, pemeriksaan status permintaan, pembatalan permintaan retur, pengelolaan lampiran, dan informasi pengembalian dana pelanggan.",
+  },
+  {
+    name: "Admin - Retur dan Refund",
+    description:
+      "Pengelolaan permintaan retur pelanggan, persetujuan atau penolakan retur, penerimaan dan pemeriksaan barang, serta pencatatan hasil refund.",
+  },
+
+  // 9. Ulasan.
+  {
+    name: "Ulasan",
+    description:
+      "Pengambilan ulasan produk, pembuatan ulasan berdasarkan pesanan yang telah selesai, perubahan ulasan milik pelanggan, dan penghapusan ulasan.",
+  },
+  {
+    name: "Admin - Ulasan",
+    description:
+      "Pengelolaan ulasan produk oleh administrator, termasuk pemeriksaan detail, moderasi publikasi, perubahan status publikasi, dan penghapusan ulasan.",
+  },
+
+  // 10. Pembayaran.
+  {
+    name: "Pembayaran",
+    description:
+      "Pembuatan transaksi pembayaran, pengambilan informasi pembayaran, dan pemeriksaan status pembayaran.",
+  },
+  {
+    name: "Webhook Pembayaran",
+    description:
+      "Penerimaan dan pemrosesan notifikasi transaksi dari Midtrans.",
+  },
+  {
+    name: "Pembayaran QRIS",
+    description:
+      "Pengambilan konfigurasi QRIS merchant dan instruksi pembayaran QRIS manual untuk pelanggan.",
+  },
+  {
+    name: "Admin - Pembayaran QRIS",
+    description:
+      "Pengelolaan konfigurasi QRIS merchant, pengunggahan gambar QRIS, pembaruan instruksi pembayaran, aktivasi QRIS, dan verifikasi transaksi QRIS oleh administrator.",
+  },
+
+  // 11. Promo.
+  {
+    name: "Promo",
+    description:
+      "Daftar promosi publik dan validasi kode promo pelanggan.",
+  },
+  {
+    name: "Admin - Promo",
+    description:
+      "Pembuatan, pengelolaan, pembaruan, dan penonaktifan promo.",
+  },
+
+  // 12. Dashboard.
+  {
+    name: "Admin - Dashboard",
+    description:
+      "Statistik, ringkasan transaksi, dan informasi operasional toko.",
+  },
+
+  // 13. Artikel dan FAQ.
+  {
+    name: "Artikel",
+    description:
+      "Informasi artikel, kategori artikel, dan konten publik.",
+  },
+  {
+    name: "FAQ",
+    description:
+      "Daftar pertanyaan yang sering diajukan, kategori FAQ, serta informasi jawaban untuk pelanggan.",
+  },
+  {
+    name: "Admin - FAQ",
+    description:
+      "Pengelolaan FAQ oleh administrator, termasuk pembuatan, pembaruan, publikasi, pengarsipan, dan penghapusan informasi FAQ.",
+  },
+
+  // 14. Newsletter.
+  {
+    name: "Newsletter",
+    description:
+      "Pengelolaan langganan dan pendaftaran newsletter.",
+  },
+
+  // 15. Pengiriman.
+  {
+    name: "Pengiriman",
+    description:
+      "Pencarian area, perhitungan ongkos kirim, detail pengiriman, dan pelacakan paket.",
+  },
+  {
+    name: "Admin - Pengiriman",
+    description:
+      "Pembuatan, pemeriksaan, pembatalan, dan pengelolaan pengiriman administrator.",
+  },
+  {
+    name: "Webhook Pengiriman",
+    description:
+      "Penerimaan dan pemrosesan pembaruan status pengiriman dari Biteship.",
+  },
+
+  // 16. Klaim garansi.
+  {
+    name: "Klaim Garansi",
+    description:
+      "Pengajuan, pemeriksaan, pembatalan, dan pengelolaan klaim garansi pelanggan.",
+  },
+  {
+    name: "Admin - Klaim Garansi",
+    description:
+      "Pemeriksaan klaim, perubahan status, keputusan, dan penyelesaian klaim garansi.",
+  },
+
+  // 17. Asisten AI.
+  {
+    name: "Asisten AI",
+    description:
+      "Layanan percakapan dan bantuan kecerdasan buatan Eza untuk pengguna ZUGOCAM.",
+  },
+] as const;
+
+// ==========================================================
+// KONFIGURASI OPENAPI
+// ==========================================================
+
+// Mendefinisikan spesifikasi OpenAPI dan mekanisme autentikasi.
+const KONFIGURASI_OPENAPI = {
+  VERSI: "3.1.0",
+
+  SECURITY_SCHEMES: {
+    cookieAuth: {
+      type: "apiKey",
+      in: "cookie",
+      name: "zugocam_token",
+      description:
+        "Autentikasi menggunakan JWT melalui cookie zugocam_token. Cookie dikirim otomatis oleh browser pada request yang sesuai. Backend memverifikasi JWT hanya melalui cookie HttpOnly.",
+    },
+  },
+} as const;
+
+// ==========================================================
+// IMPLEMENTASI PLUGIN DOKUMENTASI
+// ==========================================================
+
+// Mendaftarkan generator dokumentasi OpenAPI dan Swagger UI.
+const dokumentasiApiPlugin: FastifyPluginAsync = async (
+  fastify,
+) => {
+  // 1. Generator OpenAPI.
+  await fastify.register(swagger, {
+    mode: "dynamic",
+
+    stripBasePath: false,
+
+    hideUntagged: false,
+
+    exposeHeadRoutes: false,
+
+    openapi: {
+      openapi: KONFIGURASI_OPENAPI.VERSI,
+
+      info: {
+        title: INFORMASI_API.JUDUL,
+        version: INFORMASI_API.VERSI,
+        description: INFORMASI_API.DESKRIPSI,
+      },
+
+      tags: [...TAG_DOKUMENTASI],
+
+      components: {
+        securitySchemes: {
+          ...KONFIGURASI_OPENAPI.SECURITY_SCHEMES,
+        },
+      },
+    },
+  });
+
+  // 2. Antarmuka Swagger UI.
+  await fastify.register(swaggerUi, {
+    routePrefix: KONFIGURASI_SWAGGER_UI.PREFIX,
+
+    uiConfig: {
+      docExpansion:
+        KONFIGURASI_SWAGGER_UI.EKSPANSI_DOKUMENTASI,
+
+      deepLinking: true,
+
+      filter: true,
+
+      displayRequestDuration: true,
+
+      persistAuthorization: false,
+    },
+
+    staticCSP: true,
+  });
+
+  // 3. Log registrasi.
+  fastify.log.info(
+    {
+      routePrefix: KONFIGURASI_SWAGGER_UI.PREFIX,
+      versiOpenAPI: KONFIGURASI_OPENAPI.VERSI,
+      versiAPI: INFORMASI_API.VERSI,
+      totalTagDokumentasi: TAG_DOKUMENTASI.length,
+    },
+    "Dokumentasi API ZUGOCAM berhasil diaktifkan.",
+  );
+};
+
+// ==========================================================
+// EXPORT PLUGIN
+// ==========================================================
+
+// Membuat plugin tersedia pada scope utama aplikasi Fastify.
+export default fp(dokumentasiApiPlugin, {
+  name: "dokumentasi-api-plugin",
+});
+

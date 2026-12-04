@@ -1,0 +1,500 @@
+
+==========================================================================================
+FILE: src/shared/errors/app-error.ts
+==========================================================================================
+export interface AppErrorOptions {
+  statusCode?: number;
+  code?: string;
+  details?: unknown;
+}
+
+export class AppError extends Error {
+  public readonly statusCode: number;
+  public readonly code: string;
+  public readonly details: unknown;
+
+  constructor(
+    message: string,
+    statusCode?: number,
+    code?: string,
+    details?: unknown,
+  );
+
+  constructor(message: string, options?: AppErrorOptions);
+
+  constructor(
+    message: string,
+    statusOrOptions: number | AppErrorOptions = 500,
+    code = "INTERNAL_SERVER_ERROR",
+    details?: unknown,
+  ) {
+    super(message);
+
+    const statusCode =
+      typeof statusOrOptions === "number"
+        ? statusOrOptions
+        : (statusOrOptions.statusCode ?? 500);
+
+    const errorCode =
+      typeof statusOrOptions === "number"
+        ? code
+        : (statusOrOptions.code ?? "INTERNAL_SERVER_ERROR");
+
+    const errorDetails =
+      typeof statusOrOptions === "number" ? details : statusOrOptions.details;
+
+    if (!Number.isInteger(statusCode) || statusCode < 400 || statusCode > 599) {
+      throw new RangeError(
+        "AppError membutuhkan HTTP status code antara 400 sampai 599.",
+      );
+    }
+
+    this.name = "AppError";
+    this.statusCode = statusCode;
+    this.code = errorCode;
+    this.details = errorDetails;
+
+    Object.setPrototypeOf(this, new.target.prototype);
+
+    Error.captureStackTrace?.(this, AppError);
+  }
+}
+
+
+
+==========================================================================================
+FILE: src/shared/errors/error-handler.ts
+==========================================================================================
+import type { FastifyInstance } from "fastify";
+import { ZodError } from "zod";
+
+import { AppError } from "./app-error.js";
+import { env } from "../../config/environment.js";
+
+interface BentukResponsError {
+  statusCode: number;
+  errorCode: string;
+  message: string;
+  details: unknown;
+}
+
+// Memeriksa apakah nilai merupakan object.
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+// Mengambil kode error dari object.
+function ambilKodeError(error: unknown): string | undefined {
+  if (!isRecord(error)) {
+    return undefined;
+  }
+
+  const code = error.code;
+
+  return typeof code === "string" ? code : undefined;
+}
+
+// Membentuk respons error internal.
+function buatResponsInternal(): BentukResponsError {
+  return {
+    statusCode: 500,
+    errorCode: "INTERNAL_SERVER_ERROR",
+    message: "Terjadi kesalahan pada server.",
+    details: undefined,
+  };
+}
+
+// Mengubah AppError menjadi format respons API.
+function buatResponsAppError(error: AppError): BentukResponsError {
+  return {
+    statusCode: error.statusCode,
+    errorCode: error.code,
+    message: error.message,
+    details: error.details,
+  };
+}
+
+// Mengubah ZodError menjadi format respons API.
+function buatResponsValidasi(error: ZodError): BentukResponsError {
+  return {
+    statusCode: 400,
+    errorCode: "VALIDATION_ERROR",
+    message: "Data yang dikirim tidak valid.",
+    details: error.issues.map((issue) => ({
+      field: issue.path.join("."),
+      message: issue.message,
+    })),
+  };
+}
+
+// Menangani error yang berasal dari Prisma.
+function buatResponsErrorPrisma(
+  code: string | undefined,
+): BentukResponsError | undefined {
+  switch (code) {
+    case "P2002":
+      return {
+        statusCode: 409,
+        errorCode: "DUPLICATE_DATA",
+        message: "Data sudah terdaftar.",
+        details: undefined,
+      };
+
+    case "P2025":
+      return {
+        statusCode: 404,
+        errorCode: "DATA_NOT_FOUND",
+        message: "Data tidak ditemukan.",
+        details: undefined,
+      };
+
+    case "P2003":
+      return {
+        statusCode: 409,
+        errorCode: "RELATION_CONFLICT",
+        message: "Data masih memiliki relasi dengan data lain.",
+        details: undefined,
+      };
+
+    default:
+      return undefined;
+  }
+}
+
+// Menangani error dari Fastify atau error umum lainnya.
+function buatResponsErrorUmum(error: unknown): BentukResponsError {
+  if (!isRecord(error)) {
+    return buatResponsInternal();
+  }
+
+  const response = buatResponsInternal();
+
+  const candidateStatus = error.statusCode;
+  const candidateMessage = error.message;
+
+  if (
+    typeof candidateStatus === "number" &&
+    candidateStatus >= 400 &&
+    candidateStatus < 500
+  ) {
+    response.statusCode = candidateStatus;
+    response.errorCode = "REQUEST_ERROR";
+
+    if (typeof candidateMessage === "string") {
+      response.message = candidateMessage;
+    }
+  }
+
+  if (Array.isArray(error.validation)) {
+    response.details = error.validation;
+  }
+
+  return response;
+}
+
+// Mengklasifikasikan error berdasarkan jenisnya.
+function klasifikasiError(error: unknown): BentukResponsError {
+  if (error instanceof AppError) {
+    return buatResponsAppError(error);
+  }
+
+  if (error instanceof ZodError) {
+    return buatResponsValidasi(error);
+  }
+
+  const prismaResponse = buatResponsErrorPrisma(ambilKodeError(error));
+
+  if (prismaResponse) {
+    return prismaResponse;
+  }
+
+  return buatResponsErrorUmum(error);
+}
+
+// Menyembunyikan detail error internal pada production.
+function sanitasiResponsProduction(
+  response: BentukResponsError,
+): BentukResponsError {
+  if (env.NODE_ENV !== "production" || response.statusCode < 500) {
+    return response;
+  }
+
+  return {
+    ...response,
+    message: "Terjadi kesalahan internal pada server.",
+    details: undefined,
+  };
+}
+
+// Mendaftarkan global error handler Fastify.
+export function daftarkanErrorHandler(app: FastifyInstance): void {
+  app.setErrorHandler((error: unknown, request, reply) => {
+    request.log.error(
+      {
+        err: error,
+        requestId: request.id,
+      },
+      "Permintaan gagal diproses",
+    );
+
+    const response = sanitasiResponsProduction(klasifikasiError(error));
+
+    return reply.code(response.statusCode).send({
+      success: false,
+      error: {
+        code: response.errorCode,
+        message: response.message,
+        ...(response.details !== undefined
+          ? { details: response.details }
+          : {}),
+      },
+      requestId: request.id,
+    });
+  });
+}
+
+
+
+==========================================================================================
+FILE: src/shared/hooks/authenticate.ts
+==========================================================================================
+import type { preHandlerHookHandler, FastifyRequest } from "fastify";
+
+import { AppError } from "../errors/app-error.js";
+
+// Menjalankan seluruh proses autentikasi.
+async function prosesAutentikasi(request: FastifyRequest): Promise<void> {
+  // Memverifikasi JWT hanya melalui HttpOnly cookie.
+  try {
+    await request.jwtVerify({
+      onlyCookie: true,
+    });
+  } catch {
+    throw new AppError(
+      "Silakan login untuk mengakses layanan ini.",
+      401,
+      "AUTHENTICATION_REQUIRED",
+    );
+  }
+
+  // Memastikan identitas pengguna tersedia.
+  const penggunaToken = request.user;
+
+  if (
+    !penggunaToken ||
+    typeof penggunaToken.sub !== "string" ||
+    penggunaToken.sub.trim().length === 0
+  ) {
+    throw new AppError("Sesi pengguna tidak valid.", 401, "INVALID_SESSION");
+  }
+
+  // Memastikan akun masih terdaftar dan aktif.
+  const pengguna = await request.server.prisma.user.findUnique({
+    where: {
+      id: penggunaToken.sub,
+    },
+    select: {
+      id: true,
+      role: true,
+      isActive: true,
+    },
+  });
+
+  if (!pengguna?.isActive) {
+    throw new AppError(
+      "Akun tidak ditemukan atau sudah dinonaktifkan.",
+      401,
+      "INVALID_SESSION",
+    );
+  }
+
+  // Menggunakan role terbaru dari database.
+  penggunaToken.role = pengguna.role;
+}
+
+// Memverifikasi autentikasi menggunakan callback Fastify.
+export const authenticate: preHandlerHookHandler = (
+  request,
+  _reply,
+  done,
+): void => {
+  void prosesAutentikasi(request).then(
+    () => {
+      done();
+    },
+    (error: unknown) => {
+      done(
+        error instanceof Error
+          ? error
+          : new Error(
+              "Terjadi kesalahan yang tidak diketahui saat autentikasi.",
+            ),
+      );
+    },
+  );
+};
+
+export default authenticate;
+
+
+
+==========================================================================================
+FILE: src/shared/hooks/authorize.ts
+==========================================================================================
+import type { FastifyRequest, preHandlerHookHandler } from "fastify";
+
+import { AppError } from "../errors/app-error.js";
+
+// Mengambil tipe role dari deklarasi JWT Fastify.
+export type AuthorizedRole = FastifyRequest["user"]["role"];
+
+// Memastikan pengguna memiliki salah satu role yang diizinkan.
+export function authorize(
+  ...allowedRoles: [AuthorizedRole, ...AuthorizedRole[]]
+): preHandlerHookHandler {
+  return (request, _reply, done): void => {
+    // Memastikan autentikasi sudah dilakukan.
+    const pengguna = request.user;
+
+    if (
+      !pengguna ||
+      typeof pengguna.sub !== "string" ||
+      pengguna.sub.trim().length === 0
+    ) {
+      done(
+        new AppError(
+          "Autentikasi diperlukan untuk mengakses layanan ini.",
+          401,
+          "AUTHENTICATION_REQUIRED",
+        ),
+      );
+
+      return;
+    }
+
+    // Memastikan role pengguna diizinkan.
+    if (!allowedRoles.includes(pengguna.role)) {
+      done(
+        new AppError(
+          "Kamu tidak memiliki izin untuk mengakses layanan ini.",
+          403,
+          "FORBIDDEN",
+        ),
+      );
+
+      return;
+    }
+
+    // Melanjutkan request apabila otorisasi berhasil.
+    done();
+  };
+}
+
+export default authorize;
+
+
+
+==========================================================================================
+FILE: src/shared/types/fastify.d.ts
+==========================================================================================
+import type { PrismaClient } from "../../generated/prisma/client.js";
+
+import type { StorageProvider } from "../../integrations/storage/storage-provider.js";
+
+import "@fastify/jwt";
+
+declare module "fastify" {
+  interface FastifyInstance {
+    prisma: PrismaClient;
+
+    storage: StorageProvider;
+  }
+}
+
+declare module "@fastify/jwt" {
+  interface FastifyJWT {
+    payload: {
+      sub: string;
+      role: "CUSTOMER" | "ADMIN";
+    };
+
+    user: {
+      sub: string;
+      role: "CUSTOMER" | "ADMIN";
+    };
+  }
+}
+
+export {};
+
+
+
+==========================================================================================
+FILE: src/shared/utils/pagination.ts
+==========================================================================================
+export interface PaginationInput {
+  page?: unknown;
+  limit?: unknown;
+}
+
+export interface PaginationOptions {
+  page: number;
+  limit: number;
+  skip: number;
+}
+
+export interface PaginationMeta {
+  currentPage: number;
+  perPage: number;
+  totalItems: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+}
+
+const DEFAULT_PAGE = 1;
+const DEFAULT_LIMIT = 12;
+const MAX_LIMIT = 100;
+
+function parseAngkaPositif(value: unknown, defaultValue: number): number {
+  const parsed = Number(value);
+
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    return defaultValue;
+  }
+
+  return parsed;
+}
+
+export function buatPagination(input: PaginationInput): PaginationOptions {
+  const page = parseAngkaPositif(input.page, DEFAULT_PAGE);
+
+  const limit = Math.min(
+    parseAngkaPositif(input.limit, DEFAULT_LIMIT),
+    MAX_LIMIT,
+  );
+
+  return {
+    page,
+    limit,
+    skip: (page - 1) * limit,
+  };
+}
+
+export function buatPaginationMeta(
+  totalItems: number,
+  page: number,
+  limit: number,
+): PaginationMeta {
+  const totalPages = Math.ceil(totalItems / limit);
+
+  return {
+    currentPage: page,
+    perPage: limit,
+    totalItems,
+    totalPages,
+    hasNextPage: page < totalPages,
+    hasPreviousPage: page > 1,
+  };
+}
+

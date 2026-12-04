@@ -1,0 +1,1715 @@
+
+==========================================================================================
+FILE: prisma/schema.prisma
+==========================================================================================
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ==========================================================
+// ENUM PENGGUNA
+// ==========================================================
+
+enum UserRole {
+  CUSTOMER
+  ADMIN
+}
+
+// ==========================================================
+// ENUM PESANAN
+// ==========================================================
+
+enum OrderStatus {
+  PENDING
+  PROCESSING
+  SHIPPED
+  COMPLETED
+  CANCELLED
+}
+
+// ==========================================================
+// ENUM PEMBAYARAN
+// ==========================================================
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  EXPIRED
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+enum PaymentProvider {
+  MANUAL
+  MIDTRANS
+}
+
+// ==========================================================
+// ENUM PENGIRIMAN
+// ==========================================================
+
+enum ShippingProvider {
+  BITESHIP
+}
+
+enum BiteshipWebhookDeliveryStatus {
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ShippingStatus {
+  PENDING
+  BOOKED
+  PICKUP_SCHEDULED
+  PICKED_UP
+  IN_TRANSIT
+  DELIVERED
+  RETURNED
+  CANCELLED
+  FAILED
+}
+
+// ==========================================================
+// ENUM GARANSI
+// ==========================================================
+
+enum WarrantyUnitStatus {
+  PENDING_REGISTRATION
+  ACTIVE
+  REPLACED
+  VOIDED
+}
+
+enum WarrantyClaimStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  WAITING_FOR_PRODUCT
+  PRODUCT_RECEIVED
+  IN_REPAIR
+  COMPLETED
+  CANCELLED
+}
+
+enum WarrantyClaimResolution {
+  REPAIRED
+  REPLACED
+  NO_DEFECT_FOUND
+  OTHER
+}
+
+// ==========================================================
+// ENUM RETUR DAN REFUND
+// ==========================================================
+
+enum ReturnRequestType {
+  // Barang dikembalikan kepada toko dan dana diproses setelah pemeriksaan.
+  RETURN_AND_REFUND
+
+  // Pengembalian dana tanpa pengiriman barang kembali.
+  REFUND_ONLY
+}
+
+enum ReturnRequestStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  WAITING_FOR_ITEM
+  ITEM_RECEIVED
+  INSPECTING
+  REFUND_PROCESSING
+  REFUND_FAILED
+  COMPLETED
+  CANCELLED
+}
+
+enum ReturnReason {
+  DAMAGED
+  DEFECTIVE
+  WRONG_ITEM
+  INCOMPLETE_ORDER
+  NOT_AS_DESCRIBED
+  OTHER
+}
+
+enum ReturnItemCondition {
+  SEALED
+  GOOD
+  DAMAGED
+  DEFECTIVE
+  INCOMPLETE
+  UNSELLABLE
+}
+
+enum RefundStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+// ==========================================================
+// ENUM ARTIKEL
+// ==========================================================
+
+enum ArticleStatus {
+  DRAFT
+  PUBLISHED
+}
+
+// ==========================================================
+// ENUM FAQ
+// ==========================================================
+
+enum FaqStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+// ==========================================================
+// ENUM PROMO
+// ==========================================================
+
+enum PromoDiscountType {
+  PERCENTAGE
+  FIXED
+}
+
+// ==========================================================
+// ENUM MANAJEMEN STOK
+// ==========================================================
+
+enum StockMovementType {
+  INITIAL_BALANCE
+  RESTOCK
+  SALE
+  RETURN
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+  DAMAGE
+
+  // Pergerakan stok ketika checkout membuat reservasi.
+  ORDER_RESERVED
+
+  // Pergerakan stok ketika reservasi dilepaskan.
+  ORDER_RELEASED
+}
+
+enum StockReservationStatus {
+  RESERVED
+  CONSUMED
+  RELEASED
+  EXPIRED
+}
+
+// ==========================================================
+// MODEL PENGGUNA
+// ==========================================================
+
+model User {
+  id           String   @id @default(cuid()) @db.VarChar(30)
+  name         String   @db.VarChar(100)
+  email        String   @unique @db.VarChar(191)
+  passwordHash String   @db.VarChar(255)
+  phone        String?  @unique @db.VarChar(30)
+  role         UserRole @default(CUSTOMER)
+  isActive     Boolean  @default(true)
+
+  orders    Order[]
+  addresses Address[]
+
+  // Keranjang milik pelanggan.
+  cart Cart?
+
+  // Wishlist milik pelanggan.
+  wishlist Wishlist?
+
+  // Ulasan produk yang dibuat pelanggan.
+  productReviews ProductReview[] @relation("ProductReviewAuthor")
+
+  // Riwayat perubahan stok oleh administrator.
+  stockMovements StockMovement[] @relation("StockMovementActor")
+
+  // Relasi klaim garansi sebagai pelanggan.
+  warrantyClaims WarrantyClaim[] @relation("WarrantyClaimCustomer")
+
+  // Relasi klaim garansi yang diperiksa administrator.
+  reviewedWarrantyClaims WarrantyClaim[] @relation("WarrantyClaimReviewer")
+
+  // Relasi permintaan retur sebagai pelanggan.
+  returnRequests ReturnRequest[] @relation("ReturnRequestCustomer")
+
+  // Relasi permintaan retur yang diperiksa administrator.
+  reviewedReturnRequests ReturnRequest[] @relation("ReturnRequestReviewer")
+
+  // Riwayat perubahan status permintaan retur.
+  returnRequestHistories ReturnRequestHistory[] @relation("ReturnRequestHistoryActor")
+
+  // Refund yang diproses oleh administrator.
+  processedRefunds Refund[] @relation("RefundProcessor")
+
+  // FAQ yang dibuat dan terakhir diperbarui oleh administrator.
+  createdFaqs Faq[] @relation("FaqCreator")
+  updatedFaqs Faq[] @relation("FaqUpdater")
+
+  // Riwayat administrator yang membuat konfigurasi QRIS.
+  createdQrisConfigurations QrisConfiguration[] @relation("QrisConfigurationCreator")
+
+  // Riwayat administrator yang memperbarui konfigurasi QRIS.
+  updatedQrisConfigurations QrisConfiguration[] @relation("QrisConfigurationUpdater")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([role])
+  @@index([isActive])
+  @@map("users")
+}
+
+// ==========================================================
+// MODEL KATEGORI
+// ==========================================================
+
+model Category {
+  id          String  @id @default(cuid()) @db.VarChar(30)
+  name        String  @unique @db.VarChar(100)
+  slug        String  @unique @db.VarChar(120)
+  description String? @db.Text
+  imageUrl    String? @db.VarChar(500)
+  isActive    Boolean @default(true)
+
+  products Product[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive])
+  @@map("categories")
+}
+
+// ==========================================================
+// MODEL PRODUK
+// ==========================================================
+
+model Product {
+  id          String  @id @default(cuid()) @db.VarChar(30)
+  categoryId  String  @db.VarChar(30)
+  name        String  @db.VarChar(191)
+  slug        String  @unique @db.VarChar(191)
+  sku         String  @unique @db.VarChar(100)
+  brand       String? @db.VarChar(100)
+  description String? @db.LongText
+
+  price Decimal @db.Decimal(15, 2)
+  stock Int     @default(0)
+
+  imageUrl       String? @db.VarChar(500)
+  gallery        Json?
+  specifications Json?
+
+  // Berat produk dalam gram.
+  weightGrams Int? @db.UnsignedInt
+
+  // Dimensi produk dalam sentimeter.
+  lengthCm Int? @db.UnsignedInt
+  widthCm  Int? @db.UnsignedInt
+  heightCm Int? @db.UnsignedInt
+
+  // Masa garansi produk dalam hari.
+  // Nilai null berarti masa garansi belum ditentukan.
+  warrantyDurationDays Int? @db.UnsignedInt
+
+  isFeatured Boolean @default(false)
+  isActive   Boolean @default(true)
+
+  category   Category    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  orderItems OrderItem[]
+
+  // Relasi produk dengan keranjang pelanggan.
+  cartItems CartItem[]
+
+  // Relasi produk dengan wishlist pelanggan.
+  wishlistItems WishlistItem[]
+
+  // Ulasan yang dimiliki produk.
+  reviews ProductReview[]
+
+  // Riwayat perubahan stok produk.
+  stockMovements StockMovement[]
+
+  // Reservasi stok untuk checkout.
+  stockReservations StockReservation[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([categoryId])
+  @@index([brand])
+  @@index([name])
+  @@index([price])
+  @@index([isActive])
+  @@index([isFeatured])
+  @@map("products")
+}
+
+// ==========================================================
+// MODEL PESANAN
+// ==========================================================
+
+model Order {
+  id          String      @id @default(cuid()) @db.VarChar(30)
+  orderNumber String      @unique @db.VarChar(40)
+  userId      String      @db.VarChar(30)
+  status      OrderStatus @default(PENDING)
+
+  // Rincian nominal transaksi.
+  subtotal       Decimal @db.Decimal(15, 2)
+  shippingCost   Decimal @default(0) @db.Decimal(15, 2)
+  discountAmount Decimal @default(0) @db.Decimal(15, 2)
+  total          Decimal @db.Decimal(15, 2)
+
+  // Snapshot informasi promo saat transaksi.
+  promoId   String? @db.VarChar(30)
+  promoCode String? @db.VarChar(50)
+
+  // Snapshot kurir yang dipilih ketika checkout.
+  shippingCourierCode String? @db.VarChar(60)
+  shippingCourierName String? @db.VarChar(100)
+
+  // Snapshot layanan pengiriman yang dipilih.
+  shippingServiceCode String? @db.VarChar(100)
+  shippingServiceName String? @db.VarChar(120)
+
+  // Estimasi pengiriman dari provider.
+  shippingEstimate String? @db.VarChar(80)
+
+  recipientName String  @db.VarChar(100)
+  phone         String  @db.VarChar(30)
+  address       String  @db.Text
+  notes         String? @db.Text
+
+  // Area dan kode pos tujuan untuk integrasi pengiriman.
+  destinationAreaId     String? @db.VarChar(100)
+  destinationPostalCode String? @db.VarChar(10)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  // Relasi promo yang digunakan.
+  // Promo dapat dihapus tanpa menghilangkan snapshot kode promo.
+  promo Promo? @relation(fields: [promoId], references: [id], onDelete: SetNull)
+
+  items    OrderItem[]
+  payments Payment[]
+
+  // Satu pesanan dapat memiliki beberapa pengiriman.
+  shipments Pengiriman[]
+
+  // Riwayat klaim garansi dari pesanan.
+  warrantyClaims WarrantyClaim[]
+
+  // Permintaan retur/refund yang berasal dari pesanan.
+  returnRequests ReturnRequest[]
+
+  // Riwayat pergerakan stok terkait pesanan.
+  stockMovements StockMovement[]
+
+  // Reservasi stok untuk pesanan.
+  stockReservations StockReservation[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([destinationAreaId])
+  @@index([promoId])
+  @@index([shippingCourierCode])
+  @@map("orders")
+}
+
+// ==========================================================
+// MODEL ITEM PESANAN
+// ==========================================================
+
+model OrderItem {
+  id          String  @id @default(cuid()) @db.VarChar(30)
+  orderId     String  @db.VarChar(30)
+  productId   String? @db.VarChar(30)
+  productName String  @db.VarChar(191)
+
+  unitPrice Decimal @db.Decimal(15, 2)
+  quantity  Int
+
+  // Snapshot berat ketika pesanan dibuat.
+  weightGrams Int? @db.UnsignedInt
+
+  // Snapshot dimensi ketika pesanan dibuat.
+  lengthCm Int? @db.UnsignedInt
+  widthCm  Int? @db.UnsignedInt
+  heightCm Int? @db.UnsignedInt
+
+  // Snapshot masa garansi ketika pesanan dibuat.
+  warrantyDurationDays Int? @db.UnsignedInt
+
+  order   Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  // Setiap unit fisik dapat memiliki nomor serial tersendiri.
+  warrantyUnits WarrantyUnit[]
+
+  // Detail item yang diajukan dalam satu atau beberapa permintaan retur.
+  returnRequestItems ReturnRequestItem[]
+
+  // Satu item pesanan hanya dapat memiliki satu ulasan.
+  review ProductReview?
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+// ==========================================================
+// MODEL ULASAN PRODUK
+// ==========================================================
+
+model ProductReview {
+  id String @id @default(cuid()) @db.VarChar(30)
+
+  // Identitas pengguna yang memberikan ulasan.
+  userId String @db.VarChar(30)
+
+  // Produk yang sedang diulas.
+  productId String @db.VarChar(30)
+
+  // Item pesanan yang menjadi bukti pembelian.
+  // Unique memastikan satu item pesanan hanya diulas sekali.
+  orderItemId String @unique @db.VarChar(30)
+
+  // Rating produk dengan skala 1 sampai 5.
+  // Validasi batas rating tetap dilakukan pada layer aplikasi.
+  rating Int @db.UnsignedTinyInt
+
+  // Judul ulasan bersifat opsional.
+  title String? @db.VarChar(191)
+
+  // Isi ulasan pelanggan.
+  comment String @db.Text
+
+  // Status publikasi ulasan.
+  // Administrator dapat mengubah status ini melalui modul ulasan.
+  isPublished Boolean @default(true)
+
+  // Relasi pembuat ulasan.
+  user User @relation("ProductReviewAuthor", fields: [userId], references: [id], onDelete: Restrict)
+
+  // Relasi produk yang diulas.
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  // Relasi item pesanan sebagai bukti pembelian.
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([productId, isPublished, createdAt])
+  @@index([userId, createdAt])
+  @@index([productId, rating])
+  @@map("product_reviews")
+}
+
+// ==========================================================
+// MODEL PEMBAYARAN
+// ==========================================================
+
+model Payment {
+  id                String          @id @default(cuid()) @db.VarChar(30)
+  orderId           String          @db.VarChar(30)
+  provider          PaymentProvider @default(MANUAL)
+  method            String?         @db.VarChar(50)
+  status            PaymentStatus   @default(PENDING)
+  amount            Decimal         @db.Decimal(15, 2)
+  transactionId     String?         @unique @db.VarChar(191)
+  providerReference String?         @db.VarChar(191)
+  snapToken         String?         @db.VarChar(500)
+  redirectUrl       String?         @db.VarChar(1000)
+  paidAt            DateTime?
+  expiredAt         DateTime?
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  // Catatan pengembalian dana untuk pembayaran ini.
+  refunds Refund[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([orderId])
+  @@index([status])
+  @@index([provider])
+  @@map("payments")
+}
+
+// ==========================================================
+// MODEL KONFIGURASI QRIS MERCHANT
+// ==========================================================
+
+model QrisConfiguration {
+  // ID tetap menjaga konfigurasi QRIS sebagai satu konfigurasi utama.
+  // Service hanya boleh membaca atau memperbarui record dengan ID "utama".
+  id String @id @default("utama") @db.VarChar(30)
+
+  // Identitas merchant QRIS resmi.
+  merchantName String  @db.VarChar(120)
+  providerName String? @db.VarChar(100)
+
+  // Metadata gambar QRIS yang disimpan melalui StorageProvider.
+  storageKey   String @unique @db.VarChar(500)
+  publicUrl    String @db.VarChar(1000)
+  originalName String @db.VarChar(255)
+  mimeType     String @db.VarChar(100)
+  sizeBytes    Int    @db.UnsignedInt
+
+  // Instruksi pembayaran yang ditampilkan kepada pelanggan.
+  instructions String? @db.Text
+
+  // QRIS dapat dinonaktifkan tanpa menghapus konfigurasi.
+  isActive Boolean @default(true)
+
+  // Administrator yang membuat konfigurasi.
+  createdById String? @db.VarChar(30)
+
+  // Administrator yang terakhir memperbarui konfigurasi.
+  updatedById String? @db.VarChar(30)
+
+  // Relasi administrator yang membuat konfigurasi.
+  createdBy User? @relation("QrisConfigurationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  // Relasi administrator yang memperbarui konfigurasi.
+  updatedBy User? @relation("QrisConfigurationUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive])
+  @@index([createdById])
+  @@index([updatedById, updatedAt])
+  @@map("qris_configurations")
+}
+
+// ==========================================================
+// MODEL PENGIRIMAN
+// ==========================================================
+
+model Pengiriman {
+  id       String           @id @default(cuid()) @db.VarChar(30)
+  orderId  String           @db.VarChar(30)
+  provider ShippingProvider @default(BITESHIP)
+
+  // Identitas transaksi pada penyedia pengiriman.
+  providerOrderId String? @db.VarChar(191)
+  referenceId     String  @db.VarChar(191)
+
+  // Informasi pelacakan paket.
+  trackingId String? @db.VarChar(191)
+  waybillId  String? @db.VarChar(100)
+
+  // Informasi kurir dan layanan.
+  courierCompany     String  @db.VarChar(60)
+  courierType        String  @db.VarChar(100)
+  courierName        String? @db.VarChar(100)
+  courierServiceName String? @db.VarChar(120)
+
+  // Biaya pengiriman dan asuransi.
+  shippingCost  Decimal @db.Decimal(15, 2)
+  insuranceCost Decimal @default(0) @db.Decimal(15, 2)
+
+  // Status internal dan status asli penyedia.
+  status         ShippingStatus @default(PENDING)
+  providerStatus String?        @db.VarChar(80)
+
+  // URL tracking dan label pengiriman.
+  trackingUrl String? @db.VarChar(1000)
+  labelUrl    String? @db.VarChar(1000)
+
+  // Informasi pengemudi kurir.
+  driverName        String? @db.VarChar(100)
+  driverPhone       String? @db.VarChar(32)
+  driverPhotoUrl    String? @db.VarChar(1000)
+  driverPlateNumber String? @db.VarChar(30)
+
+  // Snapshot informasi lokasi saat pengiriman dibuat.
+  originSnapshot      Json?
+  destinationSnapshot Json?
+
+  // Data tambahan dari penyedia.
+  metadata Json?
+
+  // Waktu perkembangan pengiriman.
+  bookedAt      DateTime?
+  pickedUpAt    DateTime?
+  deliveredAt   DateTime?
+  cancelledAt   DateTime?
+  lastTrackedAt DateTime?
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  // Riwayat perubahan status pengiriman.
+  histories PengirimanRiwayat[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([provider, providerOrderId])
+  @@unique([provider, referenceId])
+  @@unique([provider, trackingId])
+  @@index([orderId, createdAt])
+  @@index([status, createdAt])
+  @@index([waybillId])
+  @@index([courierCompany])
+  @@map("shipments")
+}
+
+// ==========================================================
+// MODEL RIWAYAT PENGIRIMAN
+// ==========================================================
+
+model PengirimanRiwayat {
+  id           String @id @default(cuid()) @db.VarChar(30)
+  pengirimanId String @db.VarChar(30)
+
+  // Status internal ZUGOCAM.
+  status ShippingStatus
+
+  // Status asli dan keterangan dari penyedia.
+  providerStatus String? @db.VarChar(80)
+  description    String  @db.Text
+  location       String? @db.VarChar(255)
+
+  // Waktu kejadian menurut penyedia.
+  occurredAt DateTime
+
+  pengiriman Pengiriman @relation(fields: [pengirimanId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([pengirimanId, occurredAt])
+  @@index([status])
+  @@map("shipment_histories")
+}
+
+// ==========================================================
+// MODEL DELIVERY WEBHOOK BITESHIP
+// ==========================================================
+
+model BiteshipWebhookDelivery {
+  id         String                        @id @default(cuid()) @db.VarChar(30)
+  deliveryId String                        @unique @db.VarChar(191)
+  event      String                        @db.VarChar(50)
+  status     BiteshipWebhookDeliveryStatus @default(PROCESSING)
+  attempt    Int                           @default(1)
+
+  // Pesan kesalahan ketika pemrosesan gagal.
+  errorMessage String? @db.VarChar(500)
+
+  // Waktu penerimaan dan penyelesaian.
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, updatedAt])
+  @@index([event, createdAt])
+  @@map("biteship_webhook_deliveries")
+}
+
+// ==========================================================
+// MODEL UNIT GARANSI
+// ==========================================================
+
+model WarrantyUnit {
+  id          String @id @default(cuid()) @db.VarChar(30)
+  orderItemId String @db.VarChar(30)
+
+  // Nomor serial unik setiap unit fisik.
+  // Dapat diisi ketika nomor serial sudah diverifikasi.
+  serialNumber String? @unique @db.VarChar(100)
+
+  status WarrantyUnitStatus @default(PENDING_REGISTRATION)
+
+  // Periode garansi unit.
+  warrantyStartsAt DateTime?
+  warrantyEndsAt   DateTime?
+
+  // Waktu nomor serial berhasil diregistrasikan.
+  registeredAt DateTime?
+
+  // Catatan internal unit.
+  notes String? @db.Text
+
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+
+  // Satu unit dapat mempunyai riwayat klaim lebih dari satu.
+  claims WarrantyClaim[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([orderItemId])
+  @@index([status])
+  @@index([warrantyEndsAt])
+  @@map("warranty_units")
+}
+
+// ==========================================================
+// MODEL KLAIM GARANSI
+// ==========================================================
+
+model WarrantyClaim {
+  id          String @id @default(cuid()) @db.VarChar(30)
+  claimNumber String @unique @db.VarChar(40)
+
+  userId         String @db.VarChar(30)
+  orderId        String @db.VarChar(30)
+  warrantyUnitId String @db.VarChar(30)
+
+  // Informasi masalah produk.
+  subject       String @db.VarChar(191)
+  issueCategory String @db.VarChar(100)
+  description   String @db.LongText
+
+  // Status proses klaim.
+  status WarrantyClaimStatus @default(SUBMITTED)
+
+  // Catatan pelanggan dan administrator.
+  customerNote    String? @db.Text
+  adminNote       String? @db.Text
+  rejectionReason String? @db.Text
+
+  // Hasil penyelesaian klaim.
+  resolution WarrantyClaimResolution?
+
+  // Administrator yang memeriksa klaim.
+  reviewedById String? @db.VarChar(30)
+
+  user User @relation("WarrantyClaimCustomer", fields: [userId], references: [id], onDelete: Restrict)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  warrantyUnit WarrantyUnit @relation(fields: [warrantyUnitId], references: [id], onDelete: Restrict)
+
+  reviewedBy User? @relation("WarrantyClaimReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  // Lampiran bukti kerusakan dan dokumen pendukung.
+  attachments WarrantyClaimAttachment[] @relation("WarrantyClaimToAttachments")
+
+  submittedAt DateTime  @default(now())
+  reviewedAt  DateTime?
+  completedAt DateTime?
+  cancelledAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([orderId])
+  @@index([warrantyUnitId])
+  @@index([status, createdAt])
+  @@index([reviewedById])
+  @@map("warranty_claims")
+}
+
+// ==========================================================
+// MODEL LAMPIRAN KLAIM GARANSI
+// ==========================================================
+
+model WarrantyClaimAttachment {
+  id      String @id @default(cuid()) @db.VarChar(30)
+  claimId String @db.VarChar(30)
+
+  // Informasi file di storage provider.
+  storageKey String @unique @db.VarChar(500)
+  publicUrl  String @db.VarChar(1000)
+
+  originalName String @db.VarChar(255)
+  mimeType     String @db.VarChar(100)
+  sizeBytes    Int    @db.UnsignedInt
+
+  // Setiap lampiran hanya dimiliki satu klaim.
+  claim WarrantyClaim @relation("WarrantyClaimToAttachments", fields: [claimId], references: [id], onDelete: Cascade, map: "fk_warranty_claim_attachments_claim")
+
+  createdAt DateTime @default(now())
+
+  @@index([claimId])
+  @@map("warranty_claim_attachments")
+}
+
+// ==========================================================
+// MODEL ARTIKEL
+// ==========================================================
+
+model Article {
+  id           String        @id @default(cuid()) @db.VarChar(30)
+  title        String        @db.VarChar(191)
+  slug         String        @unique @db.VarChar(191)
+  excerpt      String?       @db.VarChar(500)
+  content      String        @db.LongText
+  category     String?       @db.VarChar(100)
+  author       String?       @db.VarChar(100)
+  thumbnailUrl String?       @db.VarChar(500)
+  status       ArticleStatus @default(DRAFT)
+  publishedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@index([publishedAt])
+  @@map("articles")
+}
+
+// ==========================================================
+// MODEL FAQ
+// ==========================================================
+
+model Faq {
+  id       String    @id @default(cuid()) @db.VarChar(30)
+  question String    @db.VarChar(500)
+  slug     String    @unique @db.VarChar(191)
+  answer   String    @db.LongText
+  category String?   @db.VarChar(100)
+  status   FaqStatus @default(DRAFT)
+
+  // Urutan tampilan FAQ pada halaman bantuan.
+  sortOrder  Int     @default(0)
+  isFeatured Boolean @default(false)
+
+  // Administrator yang membuat dan terakhir memperbarui FAQ.
+  createdById String? @db.VarChar(30)
+  updatedById String? @db.VarChar(30)
+
+  createdBy User? @relation("FaqCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User? @relation("FaqUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, sortOrder])
+  @@index([category, status])
+  @@index([publishedAt])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("faqs")
+}
+
+// ==========================================================
+// MODEL NEWSLETTER
+// ==========================================================
+
+model NewsletterSubscriber {
+  id             String    @id @default(cuid()) @db.VarChar(30)
+  email          String    @unique @db.VarChar(191)
+  isActive       Boolean   @default(true) @map("is_active")
+  consentedAt    DateTime  @map("consented_at") @db.DateTime(3)
+  consentVersion String    @map("consent_version") @db.VarChar(40)
+  source         String?   @db.VarChar(80)
+  subscribedAt   DateTime  @default(now()) @map("subscribed_at") @db.DateTime(3)
+  unsubscribedAt DateTime? @map("unsubscribed_at") @db.DateTime(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([isActive, subscribedAt])
+  @@map("newsletter_subscribers")
+}
+
+// ==========================================================
+// MODEL PERMINTAAN RETUR DAN REFUND
+// ==========================================================
+
+model ReturnRequest {
+  id           String              @id @default(cuid()) @db.VarChar(30)
+  returnNumber String              @unique @db.VarChar(40)
+  orderId      String              @db.VarChar(30)
+  userId       String              @db.VarChar(30)
+  requestType  ReturnRequestType
+  status       ReturnRequestStatus @default(SUBMITTED)
+  reason       ReturnReason
+  description  String              @db.LongText
+
+  // Nominal pengembalian dana yang diminta dan disetujui.
+  requestedRefundAmount Decimal  @db.Decimal(15, 2)
+  approvedRefundAmount  Decimal? @db.Decimal(15, 2)
+
+  // Informasi pengiriman barang kembali dari pelanggan.
+  returnCourier        String? @db.VarChar(100)
+  returnTrackingNumber String? @db.VarChar(191)
+
+  // Catatan pemeriksaan dan keputusan administrator.
+  adminNote       String? @db.Text
+  rejectionReason String? @db.Text
+  reviewedById    String? @db.VarChar(30)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  user User @relation("ReturnRequestCustomer", fields: [userId], references: [id], onDelete: Restrict)
+
+  reviewedBy User? @relation("ReturnRequestReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  items       ReturnRequestItem[]
+  attachments ReturnRequestAttachment[]
+  histories   ReturnRequestHistory[]
+  refunds     Refund[]
+
+  submittedAt    DateTime  @default(now())
+  reviewedAt     DateTime?
+  approvedAt     DateTime?
+  itemReceivedAt DateTime?
+  inspectedAt    DateTime?
+  completedAt    DateTime?
+  cancelledAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([orderId, createdAt])
+  @@index([status, createdAt])
+  @@index([reviewedById])
+  @@index([requestType, createdAt])
+  @@map("return_requests")
+}
+
+// ==========================================================
+// MODEL ITEM PERMINTAAN RETUR
+// ==========================================================
+
+model ReturnRequestItem {
+  id              String @id @default(cuid()) @db.VarChar(30)
+  returnRequestId String @db.VarChar(30)
+  orderItemId     String @db.VarChar(30)
+
+  // Jumlah unit yang diajukan untuk dikembalikan.
+  quantity Int @db.UnsignedInt
+
+  // Nominal refund per item disimpan sebagai snapshot agar nilai historis tetap.
+  requestedRefundAmount Decimal  @db.Decimal(15, 2)
+  approvedRefundAmount  Decimal? @db.Decimal(15, 2)
+
+  // Jumlah unit yang benar-benar diterima dan hasil pemeriksaan fisik.
+  receivedQuantity Int                  @default(0) @db.UnsignedInt
+  restockQuantity  Int                  @default(0) @db.UnsignedInt
+  damagedQuantity  Int                  @default(0) @db.UnsignedInt
+  condition        ReturnItemCondition?
+  inspectionNote   String?              @db.Text
+
+  returnRequest ReturnRequest @relation(fields: [returnRequestId], references: [id], onDelete: Cascade)
+  orderItem     OrderItem     @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+
+  // Maksimal satu pergerakan stok retur untuk setiap baris item retur.
+  stockMovement StockMovement?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([returnRequestId, orderItemId])
+  @@index([orderItemId])
+  @@map("return_request_items")
+}
+
+// ==========================================================
+// MODEL LAMPIRAN PERMINTAAN RETUR
+// ==========================================================
+
+model ReturnRequestAttachment {
+  id              String @id @default(cuid()) @db.VarChar(30)
+  returnRequestId String @db.VarChar(30)
+
+  // Identitas file pada StorageProvider.
+  storageKey String @unique @db.VarChar(500)
+  publicUrl  String @db.VarChar(1000)
+
+  originalName String @db.VarChar(255)
+  mimeType     String @db.VarChar(100)
+  sizeBytes    Int    @db.UnsignedInt
+
+  returnRequest ReturnRequest @relation(fields: [returnRequestId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([returnRequestId])
+  @@map("return_request_attachments")
+}
+
+// ==========================================================
+// MODEL RIWAYAT PERMINTAAN RETUR
+// ==========================================================
+
+model ReturnRequestHistory {
+  id              String               @id @default(cuid()) @db.VarChar(30)
+  returnRequestId String               @db.VarChar(30)
+  fromStatus      ReturnRequestStatus?
+  toStatus        ReturnRequestStatus
+  note            String?              @db.Text
+  changedById     String?              @db.VarChar(30)
+
+  returnRequest ReturnRequest @relation(fields: [returnRequestId], references: [id], onDelete: Cascade)
+  changedBy     User?         @relation("ReturnRequestHistoryActor", fields: [changedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@index([returnRequestId, createdAt])
+  @@index([changedById])
+  @@index([toStatus, createdAt])
+  @@map("return_request_histories")
+}
+
+// ==========================================================
+// MODEL REFUND
+// ==========================================================
+
+model Refund {
+  id              String       @id @default(cuid()) @db.VarChar(30)
+  refundNumber    String       @unique @db.VarChar(40)
+  returnRequestId String       @db.VarChar(30)
+  paymentId       String       @db.VarChar(30)
+  amount          Decimal      @db.Decimal(15, 2)
+  status          RefundStatus @default(PENDING)
+
+  // Referensi dari penyedia pembayaran, bila refund dilakukan melalui provider.
+  providerReference String? @unique @db.VarChar(191)
+  method            String? @db.VarChar(50)
+
+  reason        String? @db.Text
+  failureReason String? @db.Text
+  processedById String? @db.VarChar(30)
+
+  returnRequest ReturnRequest @relation(fields: [returnRequestId], references: [id], onDelete: Restrict)
+  payment       Payment       @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  processedBy   User?         @relation("RefundProcessor", fields: [processedById], references: [id], onDelete: SetNull)
+
+  processedAt DateTime?
+  failedAt    DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([returnRequestId, createdAt])
+  @@index([paymentId, status])
+  @@index([status, createdAt])
+  @@index([processedById])
+  @@map("refunds")
+}
+
+// ==========================================================
+// MODEL ALAMAT PENGGUNA
+// ==========================================================
+
+model Address {
+  id            String  @id @default(cuid()) @db.VarChar(30)
+  userId        String  @map("user_id") @db.VarChar(30)
+  label         String  @db.VarChar(60)
+  recipientName String  @map("recipient_name") @db.VarChar(120)
+  phone         String  @db.VarChar(32)
+  province      String  @db.VarChar(100)
+  city          String  @db.VarChar(100)
+  district      String? @db.VarChar(100)
+  village       String? @db.VarChar(100)
+  postalCode    String  @map("postal_code") @db.VarChar(10)
+  addressLine   String  @map("address_line") @db.VarChar(500)
+  deliveryNote  String? @map("delivery_note") @db.VarChar(500)
+  isDefault     Boolean @default(false) @map("is_default")
+
+  // Area ID resmi dari Biteship.
+  biteshipAreaId String? @map("biteship_area_id") @db.VarChar(100)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([userId, isDefault])
+  @@index([biteshipAreaId])
+  @@map("addresses")
+}
+
+// ==========================================================
+// MODEL PROMO
+// ==========================================================
+
+model Promo {
+  id            String            @id @default(cuid()) @db.VarChar(30)
+  code          String            @unique @db.VarChar(50)
+  name          String            @db.VarChar(100)
+  description   String?           @db.Text
+  discountType  PromoDiscountType
+  discountValue Decimal           @db.Decimal(15, 2)
+  minPurchase   Decimal           @default(0) @db.Decimal(15, 2)
+  maxDiscount   Decimal?          @db.Decimal(15, 2)
+  maxUsage      Int?              @db.UnsignedInt
+  usedCount     Int               @default(0) @db.UnsignedInt
+  startsAt      DateTime          @db.DateTime(3)
+  endsAt        DateTime          @db.DateTime(3)
+  imageUrl      String?           @db.VarChar(500)
+  isActive      Boolean           @default(true)
+
+  // Pesanan yang menggunakan promo ini.
+  orders Order[]
+
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+
+  @@index([isActive, startsAt, endsAt])
+  @@index([endsAt])
+  @@map("promos")
+}
+
+// ==========================================================
+// MODEL KERANJANG
+// ==========================================================
+
+model Cart {
+  id     String @id @default(cuid()) @db.VarChar(30)
+  userId String @unique @db.VarChar(30)
+
+  // Satu pelanggan memiliki satu keranjang.
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Daftar produk dalam keranjang.
+  items CartItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("carts")
+}
+
+// ==========================================================
+// MODEL ITEM KERANJANG
+// ==========================================================
+
+model CartItem {
+  id        String @id @default(cuid()) @db.VarChar(30)
+  cartId    String @db.VarChar(30)
+  productId String @db.VarChar(30)
+
+  quantity   Int     @default(1) @db.UnsignedInt
+  isSelected Boolean @default(true)
+
+  cart Cart @relation(fields: [cartId], references: [id], onDelete: Cascade)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Satu produk hanya boleh muncul sekali dalam keranjang yang sama.
+  @@unique([cartId, productId])
+  @@index([productId])
+  @@index([cartId, isSelected])
+  @@map("cart_items")
+}
+
+// ==========================================================
+// MODEL WISHLIST
+// ==========================================================
+
+model Wishlist {
+  id     String @id @default(cuid()) @db.VarChar(30)
+  userId String @unique @db.VarChar(30)
+
+  // Satu pelanggan memiliki satu wishlist.
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Daftar produk yang disimpan pelanggan.
+  items WishlistItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("wishlists")
+}
+
+// ==========================================================
+// MODEL ITEM WISHLIST
+// ==========================================================
+
+model WishlistItem {
+  id         String @id @default(cuid()) @db.VarChar(30)
+  wishlistId String @db.VarChar(30)
+  productId  String @db.VarChar(30)
+
+  // Wishlist dihapus ketika data wishlist induknya dihapus.
+  wishlist Wishlist @relation(fields: [wishlistId], references: [id], onDelete: Cascade)
+
+  // Produk yang masih tersimpan tidak boleh dihapus secara fisik.
+  // Gunakan isActive untuk menonaktifkan produk.
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  // Satu produk hanya boleh muncul sekali dalam wishlist yang sama.
+  @@unique([wishlistId, productId])
+  @@index([productId])
+  @@index([wishlistId, createdAt])
+  @@map("wishlist_items")
+}
+
+// ==========================================================
+// MODEL RIWAYAT PERGERAKAN STOK
+// ==========================================================
+
+model StockMovement {
+  id        String @id @default(cuid()) @db.VarChar(30)
+  productId String @db.VarChar(30)
+
+  // Relasi opsional dengan pesanan.
+  orderId String? @db.VarChar(30)
+
+  // Administrator yang melakukan perubahan stok.
+  // Null berarti perubahan berasal dari proses sistem.
+  createdById String? @db.VarChar(30)
+
+  // Relasi opsional dengan item retur yang menambah kembali stok.
+  // Unique mencegah satu item retur membuat pergerakan stok ganda.
+  returnRequestItemId String? @unique @db.VarChar(30)
+
+  type StockMovementType
+
+  // Jumlah perubahan dalam unit produk.
+  // Tanda perubahan ditentukan oleh jenis pergerakan stok.
+  quantity Int @db.UnsignedInt
+
+  // Snapshot stok sebelum dan sesudah perubahan.
+  stockBefore Int
+  stockAfter  Int
+
+  reason String? @db.VarChar(255)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  createdBy User? @relation("StockMovementActor", fields: [createdById], references: [id], onDelete: SetNull)
+
+  returnRequestItem ReturnRequestItem? @relation(fields: [returnRequestItemId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@index([productId, createdAt])
+  @@index([orderId])
+  @@index([type, createdAt])
+  @@index([createdById])
+  @@map("stock_movements")
+}
+
+// ==========================================================
+// MODEL RESERVASI STOK
+// ==========================================================
+
+model StockReservation {
+  id        String @id @default(cuid()) @db.VarChar(30)
+  orderId   String @db.VarChar(30)
+  productId String @db.VarChar(30)
+
+  // Jumlah stok yang sedang direservasi.
+  quantity Int @db.UnsignedInt
+
+  status StockReservationStatus @default(RESERVED)
+
+  // Waktu kedaluwarsa reservasi.
+  expiresAt DateTime
+
+  // Waktu reservasi dikonsumsi setelah pembayaran berhasil.
+  consumedAt DateTime?
+
+  // Waktu reservasi dilepaskan.
+  releasedAt DateTime?
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Satu produk hanya memiliki satu reservasi per pesanan.
+  @@unique([orderId, productId])
+  @@index([productId, status, expiresAt])
+  @@index([status, expiresAt])
+  @@map("stock_reservations")
+}
+
+
+
+==========================================================================================
+FILE: package.json
+==========================================================================================
+{
+  "name": "zugocam-backend",
+  "version": "1.0.0",
+  "description": "",
+  "main": "./dist/server.js",
+  "scripts": {
+    "test": "vitest run",
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node --enable-source-maps dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "db-generate": "prisma generate",
+    "db-migrate": "prisma migrate dev",
+    "db-deploy": "prisma migrate deploy",
+    "db-studio": "prisma studio",
+    "lint": "oxlint --deny-warnings --type-aware src",
+    "lint:fix": "oxlint --fix src",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run lint && npm run typecheck && npm run format:check",
+    "analyze:unused": "knip",
+    "db:seed": "prisma db seed",
+    "test:watch": "vitest"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "private": "true",
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/cors": "^11.4.3",
+    "@fastify/helmet": "^13.2.0",
+    "@fastify/jwt": "^10.2.9",
+    "@fastify/multipart": "^10.1.9",
+    "@fastify/rate-limit": "^11.3.0",
+    "@fastify/swagger": "^9.9.5",
+    "@fastify/swagger-ui": "^6.1.5",
+    "@google/genai": "^3.6.1",
+    "@prisma/adapter-mariadb": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "argon2": "^0.45.2",
+    "dotenv": "^18.0.10",
+    "fastify": "^5.12.8",
+    "fastify-plugin": "^6.0.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "knip": "^6.49.0",
+    "oxlint": "^1.95.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "pino-pretty": "^13.2.0",
+    "prettier": "^3.10.1",
+    "prisma": "^7.10.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}
+
+
+
+==========================================================================================
+FILE: .env.example
+==========================================================================================
+# ==========================================================
+# APPLICATION
+# ==========================================================
+
+NODE_ENV=development
+HOST=127.0.0.1
+PORT=8080
+
+
+# ==========================================================
+# DATABASE - MYSQL
+# ==========================================================
+
+DATABASE_HOST=127.0.0.1
+DATABASE_PORT=3306
+DATABASE_USER=root
+DATABASE_PASSWORD=
+<REDACTED>
+
+DATABASE_URL=<REDACTED>
+
+# ==========================================================
+# AUTHENTICATION - JWT
+# ==========================================================
+
+JWT_SECRET=<REDACTED>
+JWT_EXPIRES_IN=1d
+
+# ==========================================================
+# SECURITY - COOKIE
+# ==========================================================
+
+COOKIE_SECRET=<REDACTED>
+COOKIE_SECURE=false
+COOKIE_SAME_SITE=lax
+
+
+# ==========================================================
+# CORS
+# ==========================================================
+
+CORS_ORIGIN=http://localhost:3000
+FRONTEND_URL=http://localhost:3000
+
+
+# ==========================================================
+# PAYMENT - MIDTRANS
+# ==========================================================
+
+MIDTRANS_SERVER_KEY=
+<REDACTED>
+MIDTRANS_IS_PRODUCTION=false
+
+# ==========================================================
+# SHIPPING - BITESHIP
+# ==========================================================
+
+BITESHIP_API_KEY=
+<REDACTED>
+BITESHIP_TIMEOUT_MS=15000
+
+
+# ==========================================================
+# AI - GOOGLE GEMINI
+# ==========================================================
+
+GEMINI_API_KEY=
+<REDACTED>
+
+
+# ==========================================================
+# STORAGE - LOCAL FILESYSTEM
+# ==========================================================
+
+STORAGE_LOCAL_DIRECTORY=./storage/uploads
+STORAGE_PUBLIC_BASE_URL=/uploads
+STORAGE_MAX_FILE_SIZE=5242880
+
+
+
+==========================================================================================
+FILE: prisma/seed.ts
+==========================================================================================
+import "dotenv/config";
+
+import { PrismaMariaDb } from "@prisma/adapter-mariadb";
+
+import { PrismaClient } from "../src/generated/prisma/client.js";
+
+import { env } from "../src/config/environment.js";
+
+// Membuat koneksi khusus untuk proses seed.
+const adapter = new PrismaMariaDb({
+  host: env.DATABASE_HOST,
+  port: env.DATABASE_PORT,
+  user: env.DATABASE_USER,
+  password: env.DATABASE_PASSWORD,
+  database: env.DATABASE_NAME,
+  connectionLimit: 5,
+});
+
+// Membuat Prisma Client menggunakan MariaDB adapter.
+const prisma = new PrismaClient({
+  adapter,
+});
+
+// Menjalankan seluruh proses seed database.
+async function seed(): Promise<void> {
+  // Data yang dibuat merupakan fixture untuk pengembangan.
+  if (env.NODE_ENV === "production") {
+    throw new Error(
+      "Seed data demo tidak boleh dijalankan di environment production.",
+    );
+  }
+
+  console.info("Memulai seed database ZUGOCAM...");
+
+  // Seluruh proses seed dijalankan dalam satu transaksi.
+  const hasil = await prisma.$transaction(async (transaction) => {
+    // Membuat kategori kamera.
+    const kategoriKamera = await transaction.category.upsert({
+      where: {
+        slug: "kamera",
+      },
+      update: {},
+      create: {
+        name: "Kamera",
+        slug: "kamera",
+        description: "Koleksi kamera digital ZUGOCAM.",
+      },
+    });
+
+    // Membuat kategori lensa.
+    const kategoriLensa = await transaction.category.upsert({
+      where: {
+        slug: "lensa",
+      },
+      update: {},
+      create: {
+        name: "Lensa",
+        slug: "lensa",
+        description: "Koleksi lensa fotografi.",
+      },
+    });
+
+    // Membuat kategori aksesori.
+    const kategoriAksesori = await transaction.category.upsert({
+      where: {
+        slug: "aksesori",
+      },
+      update: {},
+      create: {
+        name: "Aksesori",
+        slug: "aksesori",
+        description: "Aksesori kamera dan fotografi.",
+      },
+    });
+
+    // Membuat produk demo kamera.
+    await transaction.product.upsert({
+      where: {
+        slug: "kamera-demo-mirrorless",
+      },
+      update: {},
+      create: {
+        name: "Kamera Demo Mirrorless",
+        slug: "kamera-demo-mirrorless",
+        sku: "DEMO-CAM-001",
+        brand: "Demo",
+        description: "Produk contoh untuk pengujian aplikasi ZUGOCAM.",
+        price: "8500000",
+        stock: 10,
+        category: {
+          connect: {
+            id: kategoriKamera.id,
+          },
+        },
+        specifications: {
+          sensor: "APS-C",
+          resolution: "24 MP",
+          video: "4K",
+          connectivity: ["Wi-Fi", "Bluetooth"],
+        },
+        isFeatured: true,
+        isActive: true,
+      },
+    });
+
+    // Membuat produk demo lensa.
+    await transaction.product.upsert({
+      where: {
+        slug: "lensa-demo-prime",
+      },
+      update: {},
+      create: {
+        name: "Lensa Demo Prime",
+        slug: "lensa-demo-prime",
+        sku: "DEMO-LENS-001",
+        brand: "Demo",
+        description: "Produk contoh lensa untuk pengujian aplikasi.",
+        price: "2500000",
+        stock: 15,
+        category: {
+          connect: {
+            id: kategoriLensa.id,
+          },
+        },
+        specifications: {
+          focalLength: "50mm",
+          aperture: "f/1.8",
+          mount: "Demo Mount",
+        },
+        isActive: true,
+      },
+    });
+
+    // Membuat produk demo tripod.
+    await transaction.product.upsert({
+      where: {
+        slug: "aksesori-demo-tripod",
+      },
+      update: {},
+      create: {
+        name: "Tripod Demo Kamera",
+        slug: "aksesori-demo-tripod",
+        sku: "DEMO-ACC-001",
+        brand: "Demo",
+        description: "Produk contoh aksesori untuk pengujian aplikasi.",
+        price: "450000",
+        stock: 20,
+        category: {
+          connect: {
+            id: kategoriAksesori.id,
+          },
+        },
+        specifications: {
+          material: "Aluminium",
+          type: "Tripod",
+        },
+        isActive: true,
+      },
+    });
+
+    // Membuat artikel demo.
+    await transaction.article.upsert({
+      where: {
+        slug: "mengenal-kamera-digital",
+      },
+      update: {},
+      create: {
+        title: "Mengenal Kamera Digital",
+        slug: "mengenal-kamera-digital",
+        excerpt: "Panduan dasar mengenal kamera digital.",
+        content:
+          "Artikel demo ZUGOCAM. Isi konten ini dapat diganti melalui pengelolaan artikel.",
+        category: "Panduan Fotografi",
+        author: "ZUGOCAM",
+        status: "PUBLISHED",
+        publishedAt: new Date(),
+      },
+    });
+
+    return {
+      categories: 3,
+      products: 3,
+      articles: 1,
+    };
+  });
+
+  console.info("Seed ZUGOCAM berhasil diselesaikan.");
+
+  console.info("Kategori:", hasil.categories);
+
+  console.info("Produk demo:", hasil.products);
+
+  console.info("Artikel demo:", hasil.articles);
+}
+
+// Menjalankan seed menggunakan top-level await.
+try {
+  await seed();
+} catch (error: unknown) {
+  console.error("Seed database gagal:", error);
+
+  process.exitCode = 1;
+} finally {
+  // Memastikan koneksi database selalu ditutup.
+  await prisma.$disconnect();
+}
+

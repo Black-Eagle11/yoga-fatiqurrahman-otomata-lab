@@ -1,0 +1,662 @@
+{
+  "info": {
+    "_postman_id": "244a0582-eed4-4ecf-98e4-ad5ab7884e48",
+    "name": "01 - ZUGOCAM Core & Authentication",
+    "description": "Collection untuk infrastruktur API, autentikasi, profil customer, dan alamat customer. Gunakan Environment ZUGOCAM-Local. Backend memverifikasi JWT dari HttpOnly Cookie zugocam_token, bukan Bearer Token. Cookie Jar harus aktif. Sebelum pengujian manual, bersihkan Cookie Jar host lokal agar skenario tanpa sesi berjalan benar. Gunakan database lokal khusus testing karena registrasi membuat akun baru; alamat test dibuat dan dihapus pada akhir collection.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!pm.environment.get(\"baseUrl\") || !pm.environment.get(\"apiPrefix\")) throw new Error(\"Pilih ZUGOCAM-Local dan isi baseUrl serta apiPrefix.\");"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test(\"Response time di bawah 15 detik\",()=>pm.expect(pm.response.responseTime).to.be.below(15000));"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "00 - Infrastructure",
+      "description": "Pemeriksaan informasi API, health check, dan readiness database.",
+      "item": [
+        {
+          "name": "01 - API Information",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/",
+            "description": "Mengambil informasi API. Response 200, success, versi, baseUrl, endpoints, dan requestId didokumentasikan di routes/index.ts."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\",()=>pm.response.to.have.status(200)); pm.test(\"Bentuk informasi API\",()=>{const d=pm.response.json();pm.expect(d.success).to.eql(true);pm.expect(d.name).to.be.a(\"string\");pm.expect(d.version).to.be.a(\"string\");pm.expect(d.apiVersion).to.eql(\"v1\");pm.expect(d.baseUrl).to.eql(\"/api/v1\");pm.expect(d.endpoints).to.be.an(\"object\");pm.expect(d.requestId).to.be.a(\"string\");})"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "02 - Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/health",
+            "description": "Health check proses backend tanpa autentikasi."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\",()=>pm.response.to.have.status(200)); pm.test(\"Health payload\",()=>{const d=pm.response.json();pm.expect(d.success).to.eql(true);pm.expect(d.status).to.eql(\"ok\");pm.expect(d.service).to.eql(\"zugocam-api\");pm.expect(d.timestamp).to.be.a(\"string\");pm.expect(d.uptimeSeconds).to.be.a(\"number\");pm.expect(d.requestId).to.be.a(\"string\");})"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "03 - Readiness Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ready",
+            "description": "Readiness check database. Mengharapkan HTTP 200 dan checks.database=up ketika DB lokal siap."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Database readiness HTTP 200\",()=>pm.response.to.have.status(200)); pm.test(\"Database UP\",()=>{const d=pm.response.json();pm.expect(d.success).to.eql(true);pm.expect(d.status).to.eql(\"ready\");pm.expect(d.checks.database).to.eql(\"up\");pm.expect(d.requestId).to.be.a(\"string\");})"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01 - Authentication Security (Before Login)",
+      "description": "Jalankan dengan Cookie Jar bersih sebelum login.",
+      "item": [
+        {
+          "name": "04 - Auth Profile Without Session",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/auth/me",
+            "description": "Harus 401 jika Cookie Jar bersih dan belum login."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Tanpa sesi ditolak HTTP 401\",()=>pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "05 - User Profile Without Session",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/users/me",
+            "description": "Route pengguna memverifikasi sesi JWT melalui cookie."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Tanpa sesi ditolak HTTP 401\",()=>pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "06 - Address List Without Session",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/users/me/addresses",
+            "description": "Daftar alamat hanya untuk pengguna dengan sesi JWT valid."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Tanpa sesi ditolak HTTP 401\",()=>pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 - Authentication",
+      "description": "Registrasi, validasi, login, dan profil sesi.",
+      "item": [
+        {
+          "name": "07 - Register Invalid Payload",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/register",
+            "description": "Negative test: email tidak valid dan password kurang dari 8 karakter sesuai registrasiSchema.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Invalid User\",\n  \"email\": \"alamat-email-tidak-valid\",\n  \"password\": \"short\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 4xx untuk payload tidak valid\",()=>pm.expect(pm.response.code).to.be.within(400,499));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "08 - Register Customer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/register",
+            "description": "Membuat customer uji dengan email unik. Field dan batas validasi mengikuti autentikasi.schema.ts; role tidak dikirim.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{registerName}}\",\n  \"email\": \"{{registerEmail}}\",\n  \"password\": \"{{registerPassword}}\",\n  \"phone\": \"{{registerPhone}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"registerEmail\", \"zugocam.postman.\"+Date.now()+\"@example.com\"); console.log(\"Email test:\",pm.environment.get(\"registerEmail\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Registrasi berhasil (2xx)\",()=>pm.expect(pm.response.code).to.be.within(200,299)); pm.test(\"Response JSON\",()=>pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "09 - Login Invalid Credentials",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "description": "Negative test login dengan password yang salah untuk email hasil registrasi.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{registerEmail}}\",\n  \"password\": \"Wrong-Password-For-Test-123!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 4xx untuk payload tidak valid\",()=>pm.expect(pm.response.code).to.be.within(400,499));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10 - Login Registered Customer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "description": "Login customer yang baru dibuat. Backend memakai JWT HttpOnly Cookie zugocam_token; tidak menggunakan Bearer Token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{registerEmail}}\",\n  \"password\": \"{{registerPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Login berhasil (2xx)\",()=>pm.expect(pm.response.code).to.be.within(200,299)); pm.test(\"Response JSON\",()=>pm.response.to.be.json); pm.test(\"Cookie sesi diterbitkan\",()=>pm.expect((pm.response.headers.get(\"Set-Cookie\")||\"\").toLowerCase()).to.include(\"zugocam_token\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "11 - Get Authenticated Session Profile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/auth/me",
+            "description": "Membaca profil sesi dengan jwtVerify onlyCookie=true; Cookie Jar meneruskan cookie dari login."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Sesi aktif diterima (2xx)\",()=>pm.expect(pm.response.code).to.be.within(200,299)); pm.test(\"Response JSON\",()=>pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 - Customer Profile",
+      "description": "Pengambilan dan pembaruan profil customer.",
+      "item": [
+        {
+          "name": "12 - Get My User Profile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/users/me",
+            "description": "Mengambil profil customer yang sedang login."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 2xx\",()=>pm.expect(pm.response.code).to.be.within(200,299)); pm.test(\"Response JSON\",()=>pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "13 - Update My Profile",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/users/me",
+            "description": "Memperbarui profil. name wajib; phone opsional dan boleh null menurut ubahProfilSchema.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Customer Updated\",\n  \"phone\": \"081234567891\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 2xx\",()=>pm.expect(pm.response.code).to.be.within(200,299));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "14 - Update Profile Invalid Payload",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/users/me",
+            "description": "Negative test: nama satu karakter dan nomor telepon bukan angka; schema meminta nama minimal dua karakter dan nomor telepon berformat valid.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"A\",\n  \"phone\": \"abc\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 4xx untuk payload tidak valid\",()=>pm.expect(pm.response.code).to.be.within(400,499));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 - Customer Addresses",
+      "description": "Daftar, pembuatan, pembaruan, dan penghapusan alamat customer.",
+      "item": [
+        {
+          "name": "15 - List My Addresses",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/users/me/addresses",
+            "description": "Mengambil alamat customer yang sedang login."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 2xx\",()=>pm.expect(pm.response.code).to.be.within(200,299)); pm.test(\"Response JSON\",()=>pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "16 - Create Address Invalid Payload",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/users/me/addresses",
+            "description": "Negative test: kode pos terlalu pendek dan addressLine di bawah batas minimal.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"label\": \"Alamat Tidak Valid\",\n  \"recipientName\": \"Test User\",\n  \"phone\": \"081234567890\",\n  \"province\": \"Provinsi Uji\",\n  \"city\": \"Kota Uji\",\n  \"postalCode\": \"1\",\n  \"addressLine\": \"Jalan\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 4xx untuk payload tidak valid\",()=>pm.expect(pm.response.code).to.be.within(400,499));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "17 - Create Address",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/users/me/addresses",
+            "description": "Membuat alamat customer. Sesuaikan contoh lokasi dengan data uji lokal.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"label\": \"Rumah Postman\",\n  \"recipientName\": \"Postman Customer\",\n  \"phone\": \"081234567890\",\n  \"province\": \"Provinsi Uji\",\n  \"city\": \"Kota Uji\",\n  \"district\": \"Kota Uji\",\n  \"village\": \"Kelurahan Uji\",\n  \"postalCode\": \"12345\",\n  \"addressLine\": \"Jalan Contoh Nomor 10\",\n  \"deliveryNote\": \"Hubungi penerima sebelum pengiriman\",\n  \"isDefault\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 2xx\",()=>pm.expect(pm.response.code).to.be.within(200,299)); pm.test(\"Response JSON\",()=>pm.response.to.be.json); const walk = (o) => {\n  if (!o || typeof o !== \"object\") return;\n  if (!Array.isArray(o)) {\n    if (typeof o.addressId === \"string\" && o.addressId) return o.addressId;\n    if (typeof o.id === \"string\" && [\"label\",\"recipientName\",\"addressLine\",\"postalCode\"].some(k => k in o)) return o.id;\n  }\n  for (const v of Object.values(o)) { const found = walk(v); if (found) return found; }\n};\ntry { const id = walk(pm.response.json()); if (id) { pm.environment.set(\"addressId\", id); console.log(\"addressId:\", id); } else { console.warn(\"ID alamat tidak ditemukan; isi environment addressId dari response.\"); } } catch (e) { console.warn(\"Gagal membaca response alamat.\", e); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "18 - List Addresses After Create (Capture ID)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/users/me/addresses",
+            "description": "Membaca daftar alamat dan mencoba mengambil addressId untuk operasi update/delete."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 2xx\",()=>pm.expect(pm.response.code).to.be.within(200,299)); const walk = (o) => {\n  if (!o || typeof o !== \"object\") return;\n  if (!Array.isArray(o)) {\n    if (typeof o.addressId === \"string\" && o.addressId) return o.addressId;\n    if (typeof o.id === \"string\" && [\"label\",\"recipientName\",\"addressLine\",\"postalCode\"].some(k => k in o)) return o.id;\n  }\n  for (const v of Object.values(o)) { const found = walk(v); if (found) return found; }\n};\ntry { const id = walk(pm.response.json()); if (id) { pm.environment.set(\"addressId\", id); console.log(\"addressId:\", id); } else { console.warn(\"ID alamat tidak ditemukan; isi environment addressId dari response.\"); } } catch (e) { console.warn(\"Gagal membaca response alamat.\", e); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "19 - Update Address",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/users/me/addresses/{{addressId}}",
+            "description": "Mengubah label dan catatan alamat yang dibuat sebelumnya. Dilewati otomatis jika addressId belum diekstrak.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"label\": \"Rumah Postman Diperbarui\",\n  \"deliveryNote\": \"Alamat diperbarui melalui pengujian Postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get(\"addressId\")) { console.warn(\"addressId kosong; Update Address dilewati.\"); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 2xx\",()=>pm.expect(pm.response.code).to.be.within(200,299));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "20 - Delete Address",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/users/me/addresses/{{addressId}}",
+            "description": "Menghapus alamat yang dibuat oleh Collection ini. Dilewati jika addressId belum tersedia."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get(\"addressId\")) { console.warn(\"addressId kosong; Delete Address dilewati.\"); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 2xx\",()=>pm.expect(pm.response.code).to.be.within(200,299)); pm.environment.unset(\"addressId\");"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 - Session & Logout Regression",
+      "description": "Logout dan verifikasi bahwa sesi sudah tidak berlaku.",
+      "item": [
+        {
+          "name": "21 - Logout Customer",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/auth/logout",
+            "description": "Mengakhiri sesi customer. Route POST logout telah dikonfirmasi; controller diharapkan menghapus cookie sesi."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 2xx\",()=>pm.expect(pm.response.code).to.be.within(200,299));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "22 - Auth Profile After Logout",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/auth/me",
+            "description": "Regression: sesi harus ditolak setelah logout menghapus cookie."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Sesi setelah logout ditolak HTTP 401\",()=>pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

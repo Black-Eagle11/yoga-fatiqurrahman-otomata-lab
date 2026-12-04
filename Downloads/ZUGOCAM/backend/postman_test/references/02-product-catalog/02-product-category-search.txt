@@ -1,0 +1,4366 @@
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\produk\produk.routes.ts  
+ echo ==========================================================  
+ type "src\modules\produk\produk.routes.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\produk\produk.routes.ts
+==========================================================
+import type {
+  FastifyPluginAsync,
+  FastifySchema,
+} from "fastify";
+
+import {
+  daftarProdukSchema,
+  detailProdukSchema,
+} from "./produk.schema.js";
+
+import { ProdukService } from "./produk.service.js";
+
+// ==========================================================
+// TIPE DOKUMENTASI SWAGGER
+// ==========================================================
+
+// Metadata tambahan untuk dokumentasi Swagger.
+type SchemaDokumentasi = FastifySchema & {
+  tags?: string[];
+  summary?: string;
+  description?: string;
+};
+
+// ==========================================================
+// KONSTANTA DOKUMENTASI
+// ==========================================================
+
+const TAG_PRODUK = ["Produk"];
+
+// ==========================================================
+// SCHEMA DAFTAR PRODUK
+// ==========================================================
+
+// GET /api/v1/products
+const schemaDaftarProduk: SchemaDokumentasi = {
+  tags: TAG_PRODUK,
+  summary: "Mengambil daftar produk",
+  description:
+    "Mengambil daftar katalog produk yang aktif dan tersedia untuk ditampilkan kepada pengunjung.",
+};
+
+// ==========================================================
+// SCHEMA DETAIL PRODUK
+// ==========================================================
+
+// GET /api/v1/products/:slug
+const schemaDetailProduk: SchemaDokumentasi = {
+  tags: TAG_PRODUK,
+  summary: "Mengambil detail produk",
+  description:
+    "Mengambil informasi detail produk aktif berdasarkan slug produk.",
+
+  params: {
+    type: "object",
+    additionalProperties: false,
+    required: ["slug"],
+
+    properties: {
+      slug: {
+        type: "string",
+        minLength: 1,
+        description: "Slug unik produk yang ingin ditampilkan.",
+      },
+    },
+  },
+};
+
+// ==========================================================
+// ROUTE KATALOG PRODUK PUBLIK
+// ==========================================================
+
+// Mendaftarkan route katalog produk publik.
+const produkRoutes: FastifyPluginAsync = async (
+  fastify,
+): Promise<void> => {
+  // ========================================================
+  // 1. INISIALISASI SERVICE
+  // ========================================================
+
+  // Menginisialisasi service produk.
+  const service = new ProdukService(fastify.prisma);
+
+  // ========================================================
+  // 2. DAFTAR PRODUK
+  // ========================================================
+
+  // GET /api/v1/products
+  // Mengambil daftar produk aktif.
+  fastify.get(
+    "/",
+    {
+      schema: schemaDaftarProduk,
+    },
+    async (request, reply) => {
+      // Memvalidasi query menggunakan Zod.
+      const query = daftarProdukSchema.parse(request.query);
+
+      // Mengambil daftar produk melalui service.
+      const hasil = await service.daftar(query);
+
+      return reply.code(200).send({
+        success: true,
+        message: "Daftar produk berhasil diambil.",
+        data: hasil.items,
+        meta: hasil.meta,
+        requestId: request.id,
+      });
+    },
+  );
+
+  // ========================================================
+  // 3. DETAIL PRODUK
+  // ========================================================
+
+  // GET /api/v1/products/:slug
+  // Mengambil detail produk aktif.
+  fastify.get<{ Params: { slug: string } }>(
+    "/:slug",
+    {
+      schema: schemaDetailProduk,
+    },
+    async (request, reply) => {
+      // Memvalidasi parameter menggunakan Zod.
+      const params = detailProdukSchema.parse(request.params);
+
+      // Mengambil detail produk melalui service.
+      const produk = await service.detail(params.slug);
+
+      return reply.code(200).send({
+        success: true,
+        message: "Detail produk berhasil diambil.",
+        data: {
+          product: produk,
+        },
+        requestId: request.id,
+      });
+    },
+  );
+
+  // ========================================================
+  // 4. LOG REGISTRASI ROUTE
+  // ========================================================
+
+  fastify.log.info(
+    "Route katalog produk publik berhasil didaftarkan.",
+  );
+};
+
+export default produkRoutes;
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\produk\produk.admin.routes.ts  
+ echo ==========================================================  
+ type "src\modules\produk\produk.admin.routes.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\produk\produk.admin.routes.ts
+==========================================================
+import type {
+  FastifyPluginAsync,
+  FastifySchema,
+  preHandlerHookHandler,
+} from "fastify";
+
+import { authenticate } from "../../shared/hooks/authenticate.js";
+import { authorize } from "../../shared/hooks/authorize.js";
+
+import { ProdukRepository } from "./produk.repository.js";
+import { createProdukController } from "./produk.controller.js";
+
+// ==========================================================
+// TIPE DOKUMENTASI SWAGGER
+// ==========================================================
+
+// Metadata tambahan untuk dokumentasi Swagger.
+type SchemaDokumentasi = FastifySchema & {
+  tags?: string[];
+  summary?: string;
+  consumes?: string[];
+};
+
+// ==========================================================
+// SCHEMA DAFTAR PRODUK
+// ==========================================================
+
+// Schema daftar produk administrator.
+const schemaDaftarProduk: SchemaDokumentasi = {
+  tags: ["Admin - Produk"],
+  summary: "Mengambil daftar produk administrator",
+
+  querystring: {
+    type: "object",
+    additionalProperties: false,
+
+    properties: {
+      page: {
+        type: "integer",
+        minimum: 1,
+        maximum: 1_000_000,
+        default: 1,
+      },
+
+      limit: {
+        type: "integer",
+        minimum: 1,
+        maximum: 100,
+        default: 10,
+      },
+
+      search: {
+        type: "string",
+        maxLength: 100,
+      },
+
+      categoryId: {
+        type: "string",
+        minLength: 1,
+        maxLength: 30,
+      },
+
+      isActive: {
+        type: "boolean",
+      },
+
+      isFeatured: {
+        type: "boolean",
+      },
+    },
+  },
+};
+
+// ==========================================================
+// SCHEMA PEMBUATAN PRODUK
+// ==========================================================
+
+// Schema pembuatan produk.
+const schemaBuatProduk: SchemaDokumentasi = {
+  tags: ["Admin - Produk"],
+  summary: "Membuat produk baru",
+
+  body: {
+    type: "object",
+    additionalProperties: false,
+
+    required: [
+      "categoryId",
+      "name",
+      "sku",
+      "price",
+    ],
+
+    properties: {
+      categoryId: {
+        type: "string",
+        minLength: 1,
+        maxLength: 30,
+      },
+
+      name: {
+        type: "string",
+        minLength: 2,
+        maxLength: 191,
+      },
+
+      slug: {
+        type: "string",
+        maxLength: 191,
+      },
+
+      sku: {
+        type: "string",
+        minLength: 2,
+        maxLength: 100,
+      },
+
+      brand: {
+        type: ["string", "null"],
+        maxLength: 100,
+      },
+
+      description: {
+        type: ["string", "null"],
+        maxLength: 10_000,
+      },
+
+      price: {
+        type: "number",
+        exclusiveMinimum: 0,
+        maximum: 9_999_999_999_999.99,
+      },
+
+      stock: {
+        type: "integer",
+        minimum: 0,
+        maximum: 2_147_483_647,
+        default: 0,
+      },
+
+      imageUrl: {
+        type: ["string", "null"],
+        maxLength: 500,
+      },
+
+      gallery: {
+        type: "array",
+        maxItems: 10,
+
+        items: {
+          type: "string",
+          minLength: 1,
+          maxLength: 500,
+        },
+      },
+
+      specifications: {
+        type: "object",
+        additionalProperties: true,
+      },
+
+      isFeatured: {
+        type: "boolean",
+        default: false,
+      },
+
+      isActive: {
+        type: "boolean",
+        default: true,
+      },
+    },
+  },
+};
+
+// ==========================================================
+// SCHEMA PARAMETER PRODUK
+// ==========================================================
+
+// Schema parameter ID produk.
+const schemaParameterProduk: SchemaDokumentasi = {
+  tags: ["Admin - Produk"],
+  summary: "Mengambil detail produk administrator",
+
+  params: {
+    type: "object",
+    additionalProperties: false,
+
+    required: ["id"],
+
+    properties: {
+      id: {
+        type: "string",
+        minLength: 1,
+        maxLength: 30,
+      },
+    },
+  },
+};
+
+// ==========================================================
+// SCHEMA PEMBARUAN PRODUK
+// ==========================================================
+
+// Schema pembaruan produk.
+const schemaUbahProduk: SchemaDokumentasi = {
+  tags: ["Admin - Produk"],
+  summary: "Memperbarui produk",
+
+  params: {
+    type: "object",
+    additionalProperties: false,
+
+    required: ["id"],
+
+    properties: {
+      id: {
+        type: "string",
+        minLength: 1,
+        maxLength: 30,
+      },
+    },
+  },
+
+  body: {
+    type: "object",
+    additionalProperties: false,
+    minProperties: 1,
+
+    properties: {
+      categoryId: {
+        type: "string",
+        minLength: 1,
+        maxLength: 30,
+      },
+
+      name: {
+        type: "string",
+        minLength: 2,
+        maxLength: 191,
+      },
+
+      slug: {
+        type: "string",
+        maxLength: 191,
+      },
+
+      sku: {
+        type: "string",
+        minLength: 2,
+        maxLength: 100,
+      },
+
+      brand: {
+        type: ["string", "null"],
+        maxLength: 100,
+      },
+
+      description: {
+        type: ["string", "null"],
+        maxLength: 10_000,
+      },
+
+      price: {
+        type: "number",
+        exclusiveMinimum: 0,
+        maximum: 9_999_999_999_999.99,
+      },
+
+      stock: {
+        type: "integer",
+        minimum: 0,
+        maximum: 2_147_483_647,
+      },
+
+      imageUrl: {
+        type: ["string", "null"],
+        maxLength: 500,
+      },
+
+      gallery: {
+        type: "array",
+        maxItems: 10,
+
+        items: {
+          type: "string",
+          minLength: 1,
+          maxLength: 500,
+        },
+      },
+
+      specifications: {
+        type: "object",
+        additionalProperties: true,
+      },
+
+      isFeatured: {
+        type: "boolean",
+      },
+
+      isActive: {
+        type: "boolean",
+      },
+    },
+  },
+};
+
+// ==========================================================
+// SCHEMA PENONAKTIFAN PRODUK
+// ==========================================================
+
+// Schema penonaktifan produk.
+const schemaHapusProduk: SchemaDokumentasi = {
+  tags: ["Admin - Produk"],
+  summary: "Menonaktifkan produk",
+
+  params: {
+    type: "object",
+    additionalProperties: false,
+
+    required: ["id"],
+
+    properties: {
+      id: {
+        type: "string",
+        minLength: 1,
+        maxLength: 30,
+      },
+    },
+  },
+};
+
+// ==========================================================
+// SCHEMA UPLOAD GAMBAR PRODUK
+// ==========================================================
+
+// Schema dokumentasi upload gambar produk.
+const schemaUnggahGambarProduk: SchemaDokumentasi = {
+  tags: ["Admin - Produk"],
+  summary: "Mengunggah atau mengganti gambar utama produk",
+
+  consumes: ["multipart/form-data"],
+
+  params: {
+    type: "object",
+    additionalProperties: false,
+
+    required: ["id"],
+
+    properties: {
+      id: {
+        type: "string",
+        minLength: 1,
+        maxLength: 30,
+      },
+    },
+  },
+
+  body: {
+    type: "object",
+    additionalProperties: false,
+
+    required: ["file"],
+
+    properties: {
+      file: {
+        type: "string",
+        format: "binary",
+        description: "File gambar JPEG, PNG, WebP, atau AVIF.",
+      },
+    },
+  },
+};
+
+// ==========================================================
+// FACTORY ROUTE PRODUK ADMINISTRATOR
+// ==========================================================
+
+// Mendaftarkan seluruh route produk administrator.
+export const produkAdminRoutesPlugin: FastifyPluginAsync =
+  async (fastify): Promise<void> => {
+    // ======================================================
+    // 1. INISIALISASI DEPENDENCY
+    // ======================================================
+
+    // Menginisialisasi repository produk.
+    const repository = new ProdukRepository(fastify.prisma);
+
+    // Menginisialisasi controller beserta layanan storage.
+    const controller = createProdukController(
+      repository,
+      fastify.storage,
+    );
+
+    // Memastikan pengguna sudah login dan memiliki role ADMIN.
+    const preHandler: preHandlerHookHandler[] = [
+      authenticate,
+      authorize("ADMIN"),
+    ];
+
+    // ======================================================
+    // 2. DAFTAR PRODUK ADMIN
+    // ======================================================
+
+    // GET /admin/products
+    fastify.get(
+      "/",
+      {
+        preHandler,
+        schema: schemaDaftarProduk,
+      },
+      controller.listAdmin,
+    );
+
+    // ======================================================
+    // 3. MEMBUAT PRODUK
+    // ======================================================
+
+    // POST /admin/products
+    fastify.post(
+      "/",
+      {
+        preHandler,
+        schema: schemaBuatProduk,
+      },
+      controller.create,
+    );
+
+    // ======================================================
+    // 4. DETAIL PRODUK ADMIN
+    // ======================================================
+
+    // GET /admin/products/:id
+    fastify.get<{ Params: { id: string } }>(
+      "/:id",
+      {
+        preHandler,
+        schema: schemaParameterProduk,
+      },
+      controller.getAdminById,
+    );
+
+    // ======================================================
+    // 5. MEMPERBARUI PRODUK
+    // ======================================================
+
+    // PATCH /admin/products/:id
+    fastify.patch<{ Params: { id: string } }>(
+      "/:id",
+      {
+        preHandler,
+        schema: schemaUbahProduk,
+      },
+      controller.update,
+    );
+
+    // ======================================================
+    // 6. MENGUNGGAH GAMBAR PRODUK
+    // ======================================================
+
+    // POST /admin/products/:id/image
+    fastify.post<{ Params: { id: string } }>(
+      "/:id/image",
+      {
+        preHandler,
+        schema: schemaUnggahGambarProduk,
+      },
+      controller.unggahGambar,
+    );
+
+    // ======================================================
+    // 7. MENONAKTIFKAN PRODUK
+    // ======================================================
+
+    // DELETE /admin/products/:id
+    fastify.delete<{ Params: { id: string } }>(
+      "/:id",
+      {
+        preHandler,
+        schema: schemaHapusProduk,
+      },
+      controller.delete,
+    );
+
+    // ======================================================
+    // 8. LOG REGISTRASI ROUTE
+    // ======================================================
+
+    fastify.log.info(
+      "Route produk administrator berhasil didaftarkan.",
+    );
+  };
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\produk\produk.controller.ts  
+ echo ==========================================================  
+ type "src\modules\produk\produk.controller.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\produk\produk.controller.ts
+==========================================================
+import type { FastifyReply, FastifyRequest } from "fastify";
+
+import type { Prisma } from "../../generated/prisma/client.js";
+
+import type { StorageProvider } from "../../integrations/storage/storage-provider.js";
+
+import { AppError } from "../../shared/errors/app-error.js";
+
+import {
+  buatProdukSchema,
+  daftarProdukAdminSchema,
+  idProdukSchema,
+  ubahProdukSchema,
+} from "./produk.schema.js";
+
+import type {
+  DataBuatProduk,
+  DataUbahProduk,
+  FilterProdukAdmin,
+  ProdukRepository,
+} from "./produk.repository.js";
+
+// ==========================================================
+// KONSTANTA PRODUK
+// ==========================================================
+
+const BATAS_NAMA = 191;
+const BATAS_SLUG = 191;
+
+// Tipe MIME gambar yang diperbolehkan.
+const MIME_GAMBAR_DIDUKUNG: ReadonlySet<string> = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/avif",
+]);
+
+// Tipe produk yang sudah tersimpan.
+type ProdukTersimpan = NonNullable<
+  Awaited<ReturnType<ProdukRepository["findById"]>>
+>;
+
+type UbahProdukInput = ReturnType<typeof ubahProdukSchema.parse>;
+
+// Tipe bagian multipart yang disediakan Fastify.
+type BagianMultipart = ReturnType<
+  FastifyRequest["parts"]
+> extends AsyncIterable<infer T>
+  ? T
+  : never;
+
+// Tipe bagian file multipart.
+type BagianFileMultipart = Extract<
+  BagianMultipart,
+  { type: "file" }
+>;
+
+// Data file gambar yang sudah dibaca dari multipart.
+interface BerkasGambarProduk {
+  buffer: Buffer;
+  originalName: string;
+  mimetype: string;
+}
+
+// ==========================================================
+// VALIDASI DAN PEMROSESAN MULTIPART
+// ==========================================================
+
+// Mengambil kode error dari objek error.
+function ambilKodeKesalahan(error: unknown): string | undefined {
+  if (
+    typeof error !== "object" ||
+    error === null ||
+    !("code" in error)
+  ) {
+    return undefined;
+  }
+
+  return typeof error.code === "string" ? error.code : undefined;
+}
+
+// Mengubah error multipart menjadi error aplikasi.
+function tanganiKesalahanMultipart(error_: unknown): never {
+  if (error_ instanceof AppError) {
+    throw error_;
+  }
+
+  const kodeKesalahan = ambilKodeKesalahan(error_);
+
+  switch (kodeKesalahan) {
+    case "FST_FILES_LIMIT":
+    case "FST_FIELDS_LIMIT":
+    case "FST_PARTS_LIMIT":
+      throw new AppError(
+        "Jumlah bagian multipart yang dikirim melebihi batas.",
+        400,
+        "MULTIPART_LIMIT_EXCEEDED",
+      );
+
+    case "FST_REQ_FILE_TOO_LARGE":
+      throw new AppError(
+        "Ukuran gambar melebihi batas maksimum.",
+        413,
+        "PRODUCT_IMAGE_TOO_LARGE",
+      );
+
+    default:
+      throw error_;
+  }
+}
+
+// Memastikan bagian multipart merupakan file dengan nama field yang benar.
+function validasiBagianFile(
+  part: BagianMultipart,
+): asserts part is BagianFileMultipart {
+  if (part.type !== "file") {
+    throw new AppError(
+      "Endpoint upload hanya menerima satu file gambar.",
+      400,
+      "UNEXPECTED_MULTIPART_FIELD",
+    );
+  }
+
+  if (part.fieldname !== "file") {
+    throw new AppError(
+      "Nama field file harus menggunakan nama file.",
+      400,
+      "PRODUCT_IMAGE_FIELD_INVALID",
+    );
+  }
+}
+
+// Memastikan MIME type gambar diperbolehkan.
+function validasiMimeGambar(mimetype: string): void {
+  if (!MIME_GAMBAR_DIDUKUNG.has(mimetype)) {
+    throw new AppError(
+      "Format gambar tidak didukung. Gunakan JPEG, PNG, WebP, atau AVIF.",
+      415,
+      "PRODUCT_IMAGE_TYPE_UNSUPPORTED",
+    );
+  }
+}
+
+// Membaca buffer gambar dan menangani batas ukuran.
+async function bacaBufferGambar(
+  part: BagianFileMultipart,
+): Promise<Buffer> {
+  let buffer: Buffer;
+
+  try {
+    buffer = await part.toBuffer();
+  } catch (error_: unknown) {
+    tanganiKesalahanMultipart(error_);
+  }
+
+  if (part.file.truncated) {
+    throw new AppError(
+      "File gambar terpotong karena melebihi batas ukuran.",
+      413,
+      "PRODUCT_IMAGE_TOO_LARGE",
+    );
+  }
+
+  if (buffer.length === 0) {
+    throw new AppError(
+      "File gambar tidak boleh kosong.",
+      400,
+      "PRODUCT_IMAGE_EMPTY",
+    );
+  }
+
+  return buffer;
+}
+
+// Memproses satu bagian multipart menjadi data gambar.
+async function prosesBagianMultipart(
+  part: BagianMultipart,
+): Promise<BerkasGambarProduk> {
+  validasiBagianFile(part);
+
+  const mimetype = part.mimetype.trim().toLowerCase();
+
+  validasiMimeGambar(mimetype);
+
+  const buffer = await bacaBufferGambar(part);
+
+  return {
+    buffer,
+    originalName: part.filename || "gambar-produk",
+    mimetype,
+  };
+}
+
+// Memastikan request menggunakan multipart/form-data.
+function validasiContentTypeMultipart(request: FastifyRequest): void {
+  if (!request.isMultipart()) {
+    throw new AppError(
+      "Request harus menggunakan multipart/form-data.",
+      415,
+      "MULTIPART_CONTENT_TYPE_REQUIRED",
+    );
+  }
+}
+
+// Membaca satu file gambar dari multipart/form-data.
+async function bacaBerkasGambar(
+  request: FastifyRequest,
+): Promise<BerkasGambarProduk> {
+  validasiContentTypeMultipart(request);
+
+  let berkasGambar: BerkasGambarProduk | null = null;
+
+  try {
+    for await (const part of request.parts()) {
+      if (berkasGambar !== null) {
+        throw new AppError(
+          "Hanya satu gambar yang boleh diunggah dalam satu request.",
+          400,
+          "PRODUCT_IMAGE_LIMIT_EXCEEDED",
+        );
+      }
+
+      berkasGambar = await prosesBagianMultipart(part);
+    }
+  } catch (error_: unknown) {
+    tanganiKesalahanMultipart(error_);
+  }
+
+  if (berkasGambar === null) {
+    throw new AppError(
+      "File gambar wajib diunggah.",
+      400,
+      "PRODUCT_IMAGE_REQUIRED",
+    );
+  }
+
+  return berkasGambar;
+}
+
+// ==========================================================
+// PEMBUATAN SLUG
+// ==========================================================
+
+// Membuat slug berdasarkan nama produk.
+function buatSlug(nilai: string): string {
+  const teks = nilai.normalize("NFKD").toLowerCase().trim();
+
+  const hasil: string[] = [];
+  let pemisahMenunggu = false;
+
+  for (const karakter of teks) {
+    const kode = karakter.codePointAt(0);
+
+    if (kode === undefined) {
+      continue;
+    }
+
+    // Menghapus tanda diakritik hasil normalisasi Unicode.
+    if (kode >= 0x0300 && kode <= 0x036f) {
+      continue;
+    }
+
+    const karakterValid =
+      (kode >= 0x61 && kode <= 0x7a) ||
+      (kode >= 0x30 && kode <= 0x39);
+
+    if (!karakterValid) {
+      if (hasil.length > 0) {
+        pemisahMenunggu = true;
+      }
+
+      continue;
+    }
+
+    if (pemisahMenunggu) {
+      hasil.push("-");
+      pemisahMenunggu = false;
+    }
+
+    hasil.push(karakter);
+  }
+
+  return hasil.join("");
+}
+
+// ==========================================================
+// SERIALISASI PRODUK
+// ==========================================================
+
+// Menyiapkan harga agar konsisten dengan respons API publik.
+function serialisasiHarga<T extends { price: Prisma.Decimal }>(
+  produk: T,
+) {
+  return {
+    ...produk,
+    price: produk.price.toString(),
+  };
+}
+
+// ==========================================================
+// VALIDASI SLUG
+// ==========================================================
+
+// Memvalidasi slug hasil pembentukan.
+function validasiSlug(nilai: string): string {
+  const slug = buatSlug(nilai);
+
+  if (!slug || slug.length > BATAS_SLUG) {
+    throw new AppError(
+      "Slug produk tidak valid.",
+      400,
+      "PRODUCT_SLUG_INVALID",
+    );
+  }
+
+  return slug;
+}
+
+// ==========================================================
+// PENGAMBILAN PRODUK
+// ==========================================================
+
+// Mengambil produk yang akan diperbarui.
+async function ambilProdukUntukDiubah(
+  repository: ProdukRepository,
+  productId: string,
+): Promise<ProdukTersimpan> {
+  const existing = await repository.findById(productId);
+
+  if (!existing) {
+    throw new AppError(
+      "Produk tidak ditemukan.",
+      404,
+      "PRODUCT_NOT_FOUND",
+    );
+  }
+
+  return existing;
+}
+
+// ==========================================================
+// VALIDASI KATEGORI
+// ==========================================================
+
+// Memastikan kategori yang dipilih masih tersedia.
+async function validasiKategoriProduk(
+  repository: ProdukRepository,
+  categoryId: string | undefined,
+): Promise<void> {
+  if (categoryId === undefined) {
+    return;
+  }
+
+  const categoryExists = await repository.categoryExists(categoryId);
+
+  if (!categoryExists) {
+    throw new AppError(
+      "Kategori produk tidak ditemukan atau tidak aktif.",
+      404,
+      "CATEGORY_NOT_FOUND",
+    );
+  }
+}
+
+// ==========================================================
+// PENENTUAN DATA PRODUK
+// ==========================================================
+
+// Menentukan nama akhir produk.
+function tentukanNamaProduk(
+  body: UbahProdukInput,
+  existing: ProdukTersimpan,
+): string {
+  if (body.name === undefined) {
+    return existing.name;
+  }
+
+  return body.name.trim();
+}
+
+// Menentukan slug akhir produk.
+function tentukanSlugProduk(
+  body: UbahProdukInput,
+  existing: ProdukTersimpan,
+  name: string,
+): string {
+  if (body.slug === undefined && body.name === undefined) {
+    return existing.slug;
+  }
+
+  return validasiSlug(body.slug?.trim() || name);
+}
+
+// ==========================================================
+// VALIDASI KONFLIK PRODUK
+// ==========================================================
+
+// Memeriksa konflik slug dan SKU.
+async function validasiKonflikProduk(
+  repository: ProdukRepository,
+  body: UbahProdukInput,
+  productId: string,
+  slug: string,
+): Promise<void> {
+  const perluPeriksaSlug =
+    body.slug !== undefined || body.name !== undefined;
+
+  const [slugExists, skuExists] = await Promise.all([
+    perluPeriksaSlug
+      ? repository.findBySlug(slug, productId)
+      : Promise.resolve(null),
+
+    body.sku === undefined
+      ? Promise.resolve(null)
+      : repository.findBySku(body.sku, productId),
+  ]);
+
+  if (slugExists) {
+    throw new AppError(
+      "Slug produk sudah digunakan produk lain.",
+      409,
+      "PRODUCT_SLUG_CONFLICT",
+    );
+  }
+
+  if (skuExists) {
+    throw new AppError(
+      "SKU produk sudah digunakan produk lain.",
+      409,
+      "PRODUCT_SKU_CONFLICT",
+    );
+  }
+}
+
+// ==========================================================
+// PEMBENTUKAN DATA PERUBAHAN
+// ==========================================================
+
+// Menyiapkan hanya properti produk yang benar-benar diperbarui.
+function buatDataPerubahanProduk(
+  body: UbahProdukInput,
+  name: string,
+  slug: string,
+): DataUbahProduk {
+  const data: DataUbahProduk = {};
+
+  if (body.categoryId !== undefined) {
+    data.categoryId = body.categoryId;
+  }
+
+  if (body.name !== undefined) {
+    data.name = name;
+  }
+
+  if (body.slug !== undefined || body.name !== undefined) {
+    data.slug = slug;
+  }
+
+  if (body.sku !== undefined) {
+    data.sku = body.sku;
+  }
+
+  if (body.brand !== undefined) {
+    data.brand = body.brand?.trim() || null;
+  }
+
+  if (body.description !== undefined) {
+    data.description = body.description?.trim() || null;
+  }
+
+  if (body.price !== undefined) {
+    data.price = body.price;
+  }
+
+  if (body.stock !== undefined) {
+    data.stock = body.stock;
+  }
+
+  if (body.imageUrl !== undefined) {
+    data.imageUrl = body.imageUrl || null;
+  }
+
+  if (body.gallery !== undefined) {
+    data.gallery = body.gallery as Prisma.InputJsonValue;
+  }
+
+  if (body.specifications !== undefined) {
+    data.specifications = body.specifications as Prisma.InputJsonValue;
+  }
+
+  if (body.isFeatured !== undefined) {
+    data.isFeatured = body.isFeatured;
+  }
+
+  if (body.isActive !== undefined) {
+    data.isActive = body.isActive;
+  }
+
+  return data;
+}
+
+// ==========================================================
+// PENYIMPANAN GAMBAR PRODUK
+// ==========================================================
+
+// Memastikan storage tersedia.
+function pastikanStorageTersedia(
+  storage: StorageProvider | undefined,
+): asserts storage is StorageProvider {
+  if (!storage) {
+    throw new AppError(
+      "Layanan penyimpanan file tidak tersedia.",
+      503,
+      "STORAGE_UNAVAILABLE",
+    );
+  }
+}
+
+// Memeriksa keberadaan produk sebelum upload.
+async function pastikanProdukTersedia(
+  repository: ProdukRepository,
+  productId: string,
+): Promise<void> {
+  const existing = await repository.findById(productId);
+
+  if (!existing) {
+    throw new AppError(
+      "Produk tidak ditemukan.",
+      404,
+      "PRODUCT_NOT_FOUND",
+    );
+  }
+}
+
+// Menghapus file baru apabila pembaruan database gagal.
+async function bersihkanFileGambar(
+  storage: StorageProvider,
+  storageKey: string,
+  productId: string,
+  request: FastifyRequest,
+): Promise<void> {
+  try {
+    await storage.delete(storageKey);
+  } catch (error_: unknown) {
+    request.log.error(
+      {
+        err: error_,
+        storageKey,
+        productId,
+      },
+      "Pembersihan gambar produk setelah kegagalan database tidak berhasil.",
+    );
+  }
+}
+
+// Memperbarui URL gambar utama produk.
+async function simpanUrlGambarProduk(
+  repository: ProdukRepository,
+  storage: StorageProvider,
+  productId: string,
+  fileTersimpan: Awaited<ReturnType<StorageProvider["upload"]>>,
+  request: FastifyRequest,
+): Promise<ProdukTersimpan> {
+  try {
+    return await repository.update(productId, {
+      imageUrl: fileTersimpan.publicUrl,
+    });
+  } catch (error_: unknown) {
+    await bersihkanFileGambar(
+      storage,
+      fileTersimpan.key,
+      productId,
+      request,
+    );
+
+    throw error_;
+  }
+}
+
+// ==========================================================
+// FACTORY CONTROLLER PRODUK
+// ==========================================================
+
+export function createProdukController(
+  repository: ProdukRepository,
+  storage?: StorageProvider,
+) {
+  return {
+    // ======================================================
+    // 1. DAFTAR PRODUK ADMIN
+    // ======================================================
+
+    listAdmin: async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<FastifyReply> => {
+      const query = daftarProdukAdminSchema.parse(request.query);
+
+      // Menormalisasi filter pencarian.
+      const search = query.search || undefined;
+
+      // Hanya memasukkan filter yang memiliki nilai.
+      const filter: FilterProdukAdmin = {
+        ...(search === undefined ? {} : { search }),
+
+        ...(query.categoryId === undefined
+          ? {}
+          : { categoryId: query.categoryId }),
+
+        ...(query.isActive === undefined
+          ? {}
+          : { isActive: query.isActive }),
+
+        ...(query.isFeatured === undefined
+          ? {}
+          : { isFeatured: query.isFeatured }),
+
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      };
+
+      const hasil = await repository.findManyAdmin(filter);
+
+      const products = hasil.items.map(
+        ({ category, price, ...product }) => ({
+          ...product,
+          price: price.toString(),
+          categoryName: category.name,
+          category: {
+            id: category.id,
+            name: category.name,
+            slug: category.slug,
+          },
+        }),
+      );
+
+      return reply.code(200).send({
+        success: true,
+        message: "Daftar produk berhasil diambil.",
+        data: {
+          products,
+          pagination: {
+            page: query.page,
+            limit: query.limit,
+            total: hasil.total,
+            totalPages: Math.ceil(hasil.total / query.limit),
+          },
+        },
+        requestId: request.id,
+      });
+    },
+
+    // ======================================================
+    // 2. DETAIL PRODUK ADMIN
+    // ======================================================
+
+    getAdminById: async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<FastifyReply> => {
+      const params = idProdukSchema.parse(request.params);
+
+      const product = await repository.findById(params.id);
+
+      if (!product) {
+        throw new AppError(
+          "Produk tidak ditemukan.",
+          404,
+          "PRODUCT_NOT_FOUND",
+        );
+      }
+
+      return reply.code(200).send({
+        success: true,
+        message: "Detail produk berhasil diambil.",
+        data: serialisasiHarga(product),
+        requestId: request.id,
+      });
+    },
+
+    // ======================================================
+    // 3. MEMBUAT PRODUK
+    // ======================================================
+
+    create: async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<FastifyReply> => {
+      const body = buatProdukSchema.parse(request.body);
+
+      const name = body.name.trim();
+
+      if (name.length === 0 || name.length > BATAS_NAMA) {
+        throw new AppError(
+          "Nama produk tidak valid.",
+          400,
+          "PRODUCT_NAME_INVALID",
+        );
+      }
+
+      const categoryExists = await repository.categoryExists(body.categoryId);
+
+      if (!categoryExists) {
+        throw new AppError(
+          "Kategori produk tidak ditemukan atau tidak aktif.",
+          404,
+          "CATEGORY_NOT_FOUND",
+        );
+      }
+
+      const slug = validasiSlug(body.slug?.trim() || name);
+
+      const [slugExists, skuExists] = await Promise.all([
+        repository.findBySlug(slug),
+        repository.findBySku(body.sku),
+      ]);
+
+      if (slugExists) {
+        throw new AppError(
+          "Slug produk sudah digunakan.",
+          409,
+          "PRODUCT_SLUG_CONFLICT",
+        );
+      }
+
+      if (skuExists) {
+        throw new AppError(
+          "SKU produk sudah digunakan.",
+          409,
+          "PRODUCT_SKU_CONFLICT",
+        );
+      }
+
+      const data: DataBuatProduk = {
+        categoryId: body.categoryId,
+        name,
+        slug,
+        sku: body.sku,
+        brand: body.brand?.trim() || null,
+        description: body.description?.trim() || null,
+        price: body.price,
+        stock: body.stock,
+        imageUrl: body.imageUrl || null,
+        gallery: body.gallery as Prisma.InputJsonValue,
+        specifications: body.specifications as Prisma.InputJsonValue,
+        isFeatured: body.isFeatured,
+        isActive: body.isActive,
+      };
+
+      const product = await repository.create(data);
+
+      return reply.code(201).send({
+        success: true,
+        message: "Produk berhasil dibuat.",
+        data: serialisasiHarga(product),
+        requestId: request.id,
+      });
+    },
+
+    // ======================================================
+    // 4. MEMPERBARUI PRODUK
+    // ======================================================
+
+    update: async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<FastifyReply> => {
+      const params = idProdukSchema.parse(request.params);
+
+      const body = ubahProdukSchema.parse(request.body);
+
+      const existing = await ambilProdukUntukDiubah(
+        repository,
+        params.id,
+      );
+
+      await validasiKategoriProduk(
+        repository,
+        body.categoryId,
+      );
+
+      const name = tentukanNamaProduk(
+        body,
+        existing,
+      );
+
+      const slug = tentukanSlugProduk(
+        body,
+        existing,
+        name,
+      );
+
+      await validasiKonflikProduk(
+        repository,
+        body,
+        params.id,
+        slug,
+      );
+
+      const data = buatDataPerubahanProduk(
+        body,
+        name,
+        slug,
+      );
+
+      const product = await repository.update(
+        params.id,
+        data,
+      );
+
+      return reply.code(200).send({
+        success: true,
+        message: "Produk berhasil diperbarui.",
+        data: serialisasiHarga(product),
+        requestId: request.id,
+      });
+    },
+
+    // ======================================================
+    // 5. MENGUNGGAH GAMBAR PRODUK
+    // ======================================================
+
+    unggahGambar: async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<FastifyReply> => {
+      const params = idProdukSchema.parse(request.params);
+
+      // Memastikan layanan storage tersedia.
+      pastikanStorageTersedia(storage);
+
+      // Memastikan produk yang akan diperbarui tersedia.
+      await pastikanProdukTersedia(
+        repository,
+        params.id,
+      );
+
+      // Membaca dan memvalidasi file multipart.
+      const berkas = await bacaBerkasGambar(request);
+
+      // Menyimpan file melalui storage provider.
+      // Provider juga memverifikasi signature isi file.
+      const fileTersimpan = await storage.upload({
+        buffer: berkas.buffer,
+        originalName: berkas.originalName,
+        mimetype: berkas.mimetype,
+      });
+
+      // Menyimpan URL gambar ke produk.
+      // File baru dibersihkan jika pembaruan database gagal.
+      const product = await simpanUrlGambarProduk(
+        repository,
+        storage,
+        params.id,
+        fileTersimpan,
+        request,
+      );
+
+      request.log.info(
+        {
+          productId: product.id,
+          imageSize: fileTersimpan.size,
+          imageMimeType: fileTersimpan.mimeType,
+        },
+        "Gambar produk berhasil diunggah.",
+      );
+
+      return reply.code(200).send({
+        success: true,
+        message: "Gambar produk berhasil diunggah.",
+        data: {
+          product: serialisasiHarga(product),
+          image: {
+            originalName: fileTersimpan.originalName,
+            mimeType: fileTersimpan.mimeType,
+            size: fileTersimpan.size,
+            url: fileTersimpan.publicUrl,
+          },
+        },
+        requestId: request.id,
+      });
+    },
+
+    // ======================================================
+    // 6. MENONAKTIFKAN PRODUK
+    // ======================================================
+
+    delete: async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<FastifyReply> => {
+      const params = idProdukSchema.parse(request.params);
+
+      const existing = await repository.findById(params.id);
+
+      if (!existing) {
+        throw new AppError(
+          "Produk tidak ditemukan.",
+          404,
+          "PRODUCT_NOT_FOUND",
+        );
+      }
+
+      if (!existing.isActive) {
+        throw new AppError(
+          "Produk sudah tidak aktif.",
+          409,
+          "PRODUCT_ALREADY_INACTIVE",
+        );
+      }
+
+      const product = await repository.softDelete(params.id);
+
+      return reply.code(200).send({
+        success: true,
+        message: "Produk berhasil dinonaktifkan.",
+        data: product,
+        requestId: request.id,
+      });
+    },
+  };
+}
+
+export default createProdukController;
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\produk\produk.repository.ts  
+ echo ==========================================================  
+ type "src\modules\produk\produk.repository.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\produk\produk.repository.ts
+==========================================================
+import type { Prisma, PrismaClient } from "../../generated/prisma/client.js";
+
+// Field produk untuk daftar administrator.
+const PRODUK_ADMIN_SELECT = {
+  id: true,
+  categoryId: true,
+  name: true,
+  slug: true,
+  sku: true,
+  description: true,
+  brand: true,
+  price: true,
+  stock: true,
+  imageUrl: true,
+  isFeatured: true,
+  isActive: true,
+  createdAt: true,
+  updatedAt: true,
+
+  category: {
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+    },
+  },
+} satisfies Prisma.ProductSelect;
+
+// Field lengkap untuk detail administrator.
+const PRODUK_DETAIL_ADMIN_SELECT = {
+  ...PRODUK_ADMIN_SELECT,
+  gallery: true,
+  specifications: true,
+} satisfies Prisma.ProductSelect;
+
+// Filter daftar produk administrator.
+export interface FilterProdukAdmin {
+  search?: string;
+  categoryId?: string;
+  isActive?: boolean;
+  isFeatured?: boolean;
+  skip: number;
+  take: number;
+}
+
+// Tipe data pembuatan produk sesuai model Prisma.
+export type DataBuatProduk = Prisma.ProductUncheckedCreateInput;
+
+// Tipe data pembaruan produk sesuai model Prisma.
+export type DataUbahProduk = Prisma.ProductUncheckedUpdateInput;
+
+// Repository produk.
+export class ProdukRepository {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  // Mengambil daftar produk untuk administrator.
+  async findManyAdmin(filter: FilterProdukAdmin) {
+    const where: Prisma.ProductWhereInput = {};
+
+    if (filter.search) {
+      where.OR = [
+        {
+          name: {
+            contains: filter.search,
+          },
+        },
+        {
+          slug: {
+            contains: filter.search,
+          },
+        },
+        {
+          sku: {
+            contains: filter.search,
+          },
+        },
+        {
+          brand: {
+            contains: filter.search,
+          },
+        },
+      ];
+    }
+
+    if (filter.categoryId) {
+      where.categoryId = filter.categoryId;
+    }
+
+    if (filter.isActive !== undefined) {
+      where.isActive = filter.isActive;
+    }
+
+    if (filter.isFeatured !== undefined) {
+      where.isFeatured = filter.isFeatured;
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.product.findMany({
+        where,
+        select: PRODUK_ADMIN_SELECT,
+        orderBy: [
+          {
+            createdAt: "desc",
+          },
+          {
+            name: "asc",
+          },
+        ],
+        skip: filter.skip,
+        take: filter.take,
+      }),
+
+      this.prisma.product.count({
+        where,
+      }),
+    ]);
+
+    return {
+      items,
+      total,
+    };
+  }
+
+  // Mengambil detail produk berdasarkan ID.
+  async findById(id: string) {
+    return this.prisma.product.findUnique({
+      where: {
+        id,
+      },
+      select: PRODUK_DETAIL_ADMIN_SELECT,
+    });
+  }
+
+  // Memeriksa slug yang sudah digunakan produk lain.
+  async findBySlug(slug: string, excludeId?: string) {
+    const where: Prisma.ProductWhereInput = {
+      slug,
+    };
+
+    if (excludeId) {
+      where.id = {
+        not: excludeId,
+      };
+    }
+
+    return this.prisma.product.findFirst({
+      where,
+      select: {
+        id: true,
+        slug: true,
+      },
+    });
+  }
+
+  // Memeriksa SKU yang sudah digunakan produk lain.
+  async findBySku(sku: string, excludeId?: string) {
+    const where: Prisma.ProductWhereInput = {
+      sku,
+    };
+
+    if (excludeId) {
+      where.id = {
+        not: excludeId,
+      };
+    }
+
+    return this.prisma.product.findFirst({
+      where,
+      select: {
+        id: true,
+        sku: true,
+      },
+    });
+  }
+
+  // Memastikan kategori tersedia dan masih aktif.
+  async categoryExists(categoryId: string): Promise<boolean> {
+    const category = await this.prisma.category.findFirst({
+      where: {
+        id: categoryId,
+        isActive: true,
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    return category !== null;
+  }
+
+  // Membuat produk baru.
+  async create(data: DataBuatProduk) {
+    return this.prisma.product.create({
+      data,
+      select: PRODUK_DETAIL_ADMIN_SELECT,
+    });
+  }
+
+  // Memperbarui produk.
+  async update(id: string, data: DataUbahProduk) {
+    return this.prisma.product.update({
+      where: {
+        id,
+      },
+      data,
+      select: PRODUK_DETAIL_ADMIN_SELECT,
+    });
+  }
+
+  // Menonaktifkan produk tanpa menghapus histori transaksi.
+  async softDelete(id: string) {
+    return this.prisma.product.update({
+      where: {
+        id,
+      },
+      data: {
+        isActive: false,
+      },
+      select: {
+        id: true,
+        name: true,
+        isActive: true,
+      },
+    });
+  }
+}
+
+export default ProdukRepository;
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\produk\produk.schema.ts  
+ echo ==========================================================  
+ type "src\modules\produk\produk.schema.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\produk\produk.schema.ts
+==========================================================
+import { z } from "zod";
+
+const BATAS_HARGA = 9_999_999_999_999.99;
+const BATAS_STOK = 2_147_483_647;
+
+// Mengubah input numerik menjadi number tanpa z.coerce.
+function normalisasiAngka(value: unknown): unknown {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    typeof value === "bigint" ||
+    value === null
+  ) {
+    return Number(value);
+  }
+
+  return Number.NaN;
+}
+
+// Memvalidasi slug produk.
+const slugSchema = z
+  .string()
+  .trim()
+  .min(1, "Slug wajib diisi.")
+  .max(191, "Slug maksimal 191 karakter.")
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Format slug tidak valid.");
+
+// Memvalidasi SKU produk.
+const skuSchema = z
+  .string()
+  .trim()
+  .min(2, "SKU minimal 2 karakter.")
+  .max(100, "SKU maksimal 100 karakter.")
+  .transform((value) => value.toUpperCase());
+
+// Memvalidasi nama produk.
+const namaProdukSchema = z
+  .string()
+  .trim()
+  .min(2, "Nama produk minimal 2 karakter.")
+  .max(191, "Nama produk maksimal 191 karakter.");
+
+// Memvalidasi harga produk.
+const hargaSchema = z.preprocess(
+  normalisasiAngka,
+  z
+    .number()
+    .positive("Harga harus lebih dari nol.")
+    .max(BATAS_HARGA, "Harga melebihi kapasitas kolom database."),
+);
+
+// Memvalidasi filter harga.
+const filterHargaSchema = z.preprocess(
+  normalisasiAngka,
+  z.number().min(0, "Harga tidak boleh negatif.").max(BATAS_HARGA),
+);
+
+// Memvalidasi stok produk.
+const stokSchema = z.preprocess(
+  normalisasiAngka,
+  z.number().int().min(0, "Stok tidak boleh negatif.").max(BATAS_STOK),
+);
+
+// Memastikan referensi gambar berupa URL HTTP(S) atau path lokal.
+function isImageReferenceValid(value: string): boolean {
+  if (
+    value.startsWith("/") &&
+    !value.startsWith("//") &&
+    !value.includes("\\") &&
+    !value.split("/").some((segment) => segment === "." || segment === "..")
+  ) {
+    return true;
+  }
+
+  try {
+    const url = new URL(value);
+
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      Boolean(url.hostname) &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+const imageReferenceSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .refine(
+    isImageReferenceValid,
+    "Referensi gambar harus berupa URL HTTP(S) atau path lokal yang valid.",
+  );
+
+// Memvalidasi URL utama gambar produk.
+const imageUrlSchema = z
+  .union([imageReferenceSchema, z.literal(""), z.null()])
+  .optional();
+
+// Memvalidasi kumpulan gambar produk.
+const gallerySchema = z
+  .array(imageReferenceSchema)
+  .max(10, "Maksimal 10 gambar tambahan.");
+
+// Memvalidasi objek spesifikasi produk.
+const specificationsSchema = z.record(z.string(), z.unknown());
+
+// Memvalidasi query boolean dari URL.
+const booleanQuerySchema = z
+  .union([
+    z.boolean(),
+    z.enum(["true", "false"]).transform((value) => value === "true"),
+  ])
+  .optional();
+
+// Schema daftar produk publik.
+export const daftarProdukSchema = z
+  .strictObject({
+    q: z
+      .string()
+      .trim()
+      .max(100, "Pencarian maksimal 100 karakter.")
+      .optional(),
+
+    kategori: z
+      .string()
+      .trim()
+      .min(1)
+      .max(120)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+      .optional(),
+
+    brand: z.string().trim().max(100).optional(),
+
+    minPrice: filterHargaSchema.optional(),
+
+    maxPrice: filterHargaSchema.optional(),
+
+    page: z.preprocess(
+      normalisasiAngka,
+      z.number().int().min(1).max(1_000_000).default(1),
+    ),
+
+    limit: z.preprocess(
+      normalisasiAngka,
+      z.number().int().min(1).max(100).default(12),
+    ),
+
+    sort: z
+      .enum(["newest", "price_asc", "price_desc", "name_asc"])
+      .default("newest"),
+  })
+  .refine(
+    (value) =>
+      value.minPrice === undefined ||
+      value.maxPrice === undefined ||
+      value.minPrice <= value.maxPrice,
+    {
+      message: "Harga minimum tidak boleh melebihi harga maksimum.",
+      path: ["minPrice"],
+    },
+  );
+
+// Schema daftar produk administrator.
+export const daftarProdukAdminSchema = z.strictObject({
+  page: z.preprocess(
+    normalisasiAngka,
+    z.number().int().min(1).max(1_000_000).default(1),
+  ),
+
+  limit: z.preprocess(
+    normalisasiAngka,
+    z.number().int().min(1).max(100).default(10),
+  ),
+
+  search: z.string().trim().max(100).optional(),
+
+  categoryId: z.string().trim().min(1).max(30).optional(),
+
+  isActive: booleanQuerySchema,
+
+  isFeatured: booleanQuerySchema,
+});
+
+// Schema detail produk publik.
+export const detailProdukSchema = z.strictObject({
+  slug: slugSchema,
+});
+
+// Schema ID produk.
+export const idProdukSchema = z.strictObject({
+  id: z.string().trim().min(1).max(30),
+});
+
+// Schema pembuatan produk.
+export const buatProdukSchema = z.strictObject({
+  categoryId: z.string().trim().min(1).max(30),
+
+  name: namaProdukSchema,
+
+  slug: z.string().trim().max(191).optional(),
+
+  sku: skuSchema,
+
+  brand: z.string().trim().max(100).nullable().optional(),
+
+  description: z.string().trim().max(10_000).nullable().optional(),
+
+  price: hargaSchema,
+
+  stock: stokSchema.default(0),
+
+  imageUrl: imageUrlSchema,
+
+  gallery: gallerySchema.default([]),
+
+  specifications: specificationsSchema.default({}),
+
+  isFeatured: z.boolean().default(false),
+
+  isActive: z.boolean().default(true),
+});
+
+// Schema pembaruan produk.
+export const ubahProdukSchema = z
+  .strictObject({
+    categoryId: z.string().trim().min(1).max(30).optional(),
+
+    name: namaProdukSchema.optional(),
+
+    slug: z.string().trim().max(191).optional(),
+
+    sku: skuSchema.optional(),
+
+    brand: z.string().trim().max(100).nullable().optional(),
+
+    description: z.string().trim().max(10_000).nullable().optional(),
+
+    price: hargaSchema.optional(),
+
+    stock: stokSchema.optional(),
+
+    imageUrl: imageUrlSchema,
+
+    gallery: gallerySchema.optional(),
+
+    specifications: specificationsSchema.optional(),
+
+    isFeatured: z.boolean().optional(),
+
+    isActive: z.boolean().optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: "Minimal satu data produk harus diperbarui.",
+  });
+
+// Tipe hasil validasi produk.
+export type DaftarProdukInput = z.infer<typeof daftarProdukSchema>;
+
+export type DaftarProdukAdminInput = z.infer<typeof daftarProdukAdminSchema>;
+
+export type BuatProdukInput = z.infer<typeof buatProdukSchema>;
+
+export type UbahProdukInput = z.infer<typeof ubahProdukSchema>;
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\produk\produk.service.ts  
+ echo ==========================================================  
+ type "src\modules\produk\produk.service.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\produk\produk.service.ts
+==========================================================
+import { Prisma, type PrismaClient } from "../../generated/prisma/client.js";
+
+import { AppError } from "../../shared/errors/app-error.js";
+
+import {
+  buatPagination,
+  buatPaginationMeta,
+} from "../../shared/utils/pagination.js";
+
+import type { DaftarProdukInput } from "./produk.schema.js";
+
+// Relasi kategori yang ditampilkan bersama produk.
+const produkInclude = {
+  category: {
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+    },
+  },
+} satisfies Prisma.ProductInclude;
+
+// Tipe produk beserta kategori.
+type ProdukDenganKategori = Prisma.ProductGetPayload<{
+  include: typeof produkInclude;
+}>;
+
+// Urutan pengurutan katalog produk.
+const URUTAN_PRODUK = {
+  newest: {
+    createdAt: "desc",
+  },
+  price_asc: {
+    price: "asc",
+  },
+  price_desc: {
+    price: "desc",
+  },
+  name_asc: {
+    name: "asc",
+  },
+} satisfies Record<
+  DaftarProdukInput["sort"],
+  Prisma.ProductOrderByWithRelationInput
+>;
+
+// Menyiapkan data produk untuk respons API.
+function serialisasiProduk(produk: ProdukDenganKategori) {
+  return {
+    ...produk,
+    price: produk.price.toString(),
+  };
+}
+
+// Service katalog produk publik.
+export class ProdukService {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  // Mengambil daftar produk aktif dengan filter dan pagination.
+  async daftar(input: DaftarProdukInput) {
+    const pagination = buatPagination(input);
+
+    const where: Prisma.ProductWhereInput = {
+      isActive: true,
+
+      category: {
+        is: {
+          isActive: true,
+
+          ...(input.kategori
+            ? {
+                slug: input.kategori,
+              }
+            : {}),
+        },
+      },
+
+      ...(input.q
+        ? {
+            OR: [
+              {
+                name: {
+                  contains: input.q,
+                },
+              },
+              {
+                sku: {
+                  contains: input.q,
+                },
+              },
+              {
+                brand: {
+                  contains: input.q,
+                },
+              },
+              {
+                description: {
+                  contains: input.q,
+                },
+              },
+            ],
+          }
+        : {}),
+
+      ...(input.brand
+        ? {
+            brand: {
+              contains: input.brand,
+            },
+          }
+        : {}),
+
+      ...(input.minPrice !== undefined || input.maxPrice !== undefined
+        ? {
+            price: {
+              ...(input.minPrice !== undefined
+                ? {
+                    gte: new Prisma.Decimal(input.minPrice),
+                  }
+                : {}),
+
+              ...(input.maxPrice !== undefined
+                ? {
+                    lte: new Prisma.Decimal(input.maxPrice),
+                  }
+                : {}),
+            },
+          }
+        : {}),
+    };
+
+    const [produk, totalItems] = await Promise.all([
+      this.prisma.product.findMany({
+        where,
+        include: produkInclude,
+        orderBy: URUTAN_PRODUK[input.sort],
+        skip: pagination.skip,
+        take: pagination.limit,
+      }),
+
+      this.prisma.product.count({
+        where,
+      }),
+    ]);
+
+    return {
+      items: produk.map(serialisasiProduk),
+
+      meta: buatPaginationMeta(totalItems, pagination.page, pagination.limit),
+    };
+  }
+
+  // Mengambil detail produk aktif berdasarkan slug.
+  async detail(slug: string) {
+    const slugBersih = slug.trim();
+
+    const produk = await this.prisma.product.findFirst({
+      where: {
+        slug: slugBersih,
+        isActive: true,
+
+        category: {
+          is: {
+            isActive: true,
+          },
+        },
+      },
+      include: produkInclude,
+    });
+
+    if (!produk) {
+      throw new AppError(
+        "Produk tidak ditemukan atau sudah tidak tersedia.",
+        404,
+        "PRODUCT_NOT_FOUND",
+      );
+    }
+
+    return serialisasiProduk(produk);
+  }
+}
+
+export default ProdukService;
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\kategori\kategori.routes.ts  
+ echo ==========================================================  
+ type "src\modules\kategori\kategori.routes.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\kategori\kategori.routes.ts
+==========================================================
+import type {
+  FastifyPluginCallback,
+  FastifySchema,
+} from "fastify";
+
+import {
+  daftarKategoriSchema,
+  kategoriSlugSchema,
+} from "./kategori.schema.js";
+
+import { KategoriService } from "./kategori.service.js";
+
+// ==========================================================
+// TIPE DOKUMENTASI SWAGGER
+// ==========================================================
+
+// Metadata tambahan untuk dokumentasi Swagger.
+type SchemaDokumentasi = FastifySchema & {
+  tags?: string[];
+  summary?: string;
+  description?: string;
+};
+
+// ==========================================================
+// KONSTANTA DOKUMENTASI
+// ==========================================================
+
+const TAG_KATEGORI = ["Kategori"];
+
+// ==========================================================
+// SCHEMA DAFTAR KATEGORI
+// ==========================================================
+
+// GET /api/v1/categories
+const schemaDaftarKategori: SchemaDokumentasi = {
+  tags: TAG_KATEGORI,
+  summary: "Mengambil daftar kategori",
+  description:
+    "Mengambil daftar kategori produk yang tersedia untuk ditampilkan kepada pengunjung.",
+};
+
+// ==========================================================
+// SCHEMA DETAIL KATEGORI
+// ==========================================================
+
+// GET /api/v1/categories/:slug
+const schemaDetailKategori: SchemaDokumentasi = {
+  tags: TAG_KATEGORI,
+  summary: "Mengambil detail kategori",
+  description:
+    "Mengambil informasi detail kategori berdasarkan slug kategori.",
+
+  params: {
+    type: "object",
+    additionalProperties: false,
+    required: ["slug"],
+
+    properties: {
+      slug: {
+        type: "string",
+        description: "Slug kategori yang ingin ditampilkan.",
+      },
+    },
+  },
+};
+
+// ==========================================================
+// ROUTE KATEGORI PUBLIK
+// ==========================================================
+
+// Mendaftarkan seluruh route kategori publik.
+const kategoriRoutes: FastifyPluginCallback = (
+  fastify,
+  _options,
+  done,
+) => {
+  // ========================================================
+  // 1. INISIALISASI SERVICE
+  // ========================================================
+
+  // Menginisialisasi service kategori.
+  const service = new KategoriService(fastify.prisma);
+
+  // ========================================================
+  // 2. DAFTAR KATEGORI
+  // ========================================================
+
+  // GET /api/v1/categories
+  // Mengambil daftar kategori.
+  fastify.get(
+    "/",
+    {
+      schema: schemaDaftarKategori,
+    },
+    async (request, reply) => {
+      // Memvalidasi query menggunakan Zod.
+      const query = daftarKategoriSchema.parse(request.query);
+
+      // Mengambil daftar kategori melalui service.
+      const hasil = await service.daftar(query);
+
+      return reply.code(200).send({
+        success: true,
+        data: hasil.items,
+        meta: hasil.meta,
+        requestId: request.id,
+      });
+    },
+  );
+
+  // ========================================================
+  // 3. DETAIL KATEGORI
+  // ========================================================
+
+  // GET /api/v1/categories/:slug
+  // Mengambil detail kategori.
+  fastify.get<{ Params: { slug: string } }>(
+    "/:slug",
+    {
+      schema: schemaDetailKategori,
+    },
+    async (request, reply) => {
+      // Memvalidasi parameter menggunakan Zod.
+      const params = kategoriSlugSchema.parse(request.params);
+
+      // Mengambil detail kategori melalui service.
+      const kategori = await service.detail(params);
+
+      return reply.code(200).send({
+        success: true,
+        data: {
+          category: kategori,
+        },
+        requestId: request.id,
+      });
+    },
+  );
+
+  // ========================================================
+  // 4. LOG REGISTRASI ROUTE
+  // ========================================================
+
+  fastify.log.info(
+    "Route kategori publik berhasil didaftarkan.",
+  );
+
+  done();
+};
+
+export default kategoriRoutes;
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\kategori\kategori.admin.routes.ts  
+ echo ==========================================================  
+ type "src\modules\kategori\kategori.admin.routes.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\kategori\kategori.admin.routes.ts
+==========================================================
+import type {
+  FastifyPluginAsync,
+  FastifySchema,
+  preHandlerHookHandler,
+} from "fastify";
+
+import { authenticate } from "../../shared/hooks/authenticate.js";
+import { authorize } from "../../shared/hooks/authorize.js";
+
+import { KategoriRepository } from "./kategori.repository.js";
+import { createKategoriController } from "./kategori.controller.js";
+
+// ==========================================================
+// TIPE DOKUMENTASI SWAGGER
+// ==========================================================
+
+// Metadata tambahan untuk dokumentasi Swagger.
+type SchemaDokumentasi = FastifySchema & {
+  tags?: string[];
+  summary?: string;
+  description?: string;
+};
+
+// ==========================================================
+// KONSTANTA DOKUMENTASI
+// ==========================================================
+
+const TAG_KATEGORI_ADMIN = ["Admin - Kategori"];
+
+// ==========================================================
+// SCHEMA DAFTAR KATEGORI
+// ==========================================================
+
+// GET /admin/categories
+const schemaDaftarKategori: SchemaDokumentasi = {
+  tags: TAG_KATEGORI_ADMIN,
+  summary: "Mengambil daftar kategori administrator",
+  description:
+    "Mengambil daftar kategori untuk keperluan pengelolaan administrator, termasuk pencarian, pagination, dan filter status aktif.",
+
+  querystring: {
+    type: "object",
+    additionalProperties: false,
+
+    properties: {
+      page: {
+        type: "integer",
+        minimum: 1,
+        maximum: 1_000_000,
+        default: 1,
+        description: "Nomor halaman yang ingin diambil.",
+      },
+
+      limit: {
+        type: "integer",
+        minimum: 1,
+        maximum: 100,
+        default: 10,
+        description: "Jumlah kategori dalam satu halaman.",
+      },
+
+      search: {
+        type: "string",
+        maxLength: 100,
+        description: "Kata kunci pencarian kategori.",
+      },
+
+      isActive: {
+        type: "boolean",
+        description: "Filter berdasarkan status aktif kategori.",
+      },
+    },
+  },
+};
+
+// ==========================================================
+// SCHEMA PEMBUATAN KATEGORI
+// ==========================================================
+
+// POST /admin/categories
+const schemaBuatKategori: SchemaDokumentasi = {
+  tags: TAG_KATEGORI_ADMIN,
+  summary: "Membuat kategori baru",
+  description:
+    "Membuat kategori produk baru untuk digunakan dalam pengelompokan katalog produk.",
+
+  body: {
+    type: "object",
+    additionalProperties: false,
+
+    required: ["name"],
+
+    properties: {
+      name: {
+        type: "string",
+        minLength: 1,
+        maxLength: 100,
+        description: "Nama kategori.",
+      },
+
+      slug: {
+        type: "string",
+        minLength: 1,
+        maxLength: 120,
+        description: "Slug kategori. Dapat digunakan sebagai identitas URL.",
+      },
+
+      description: {
+        type: ["string", "null"],
+        description: "Deskripsi kategori.",
+      },
+
+      imageUrl: {
+        type: ["string", "null"],
+        maxLength: 500,
+        description: "URL gambar kategori.",
+      },
+
+      isActive: {
+        type: "boolean",
+        description: "Status aktif kategori.",
+      },
+    },
+  },
+};
+
+// ==========================================================
+// SCHEMA PARAMETER KATEGORI
+// ==========================================================
+
+// Schema parameter ID kategori yang digunakan bersama.
+const schemaParamsKategori = {
+  type: "object",
+  additionalProperties: false,
+
+  required: ["id"],
+
+  properties: {
+    id: {
+      type: "string",
+      minLength: 1,
+      maxLength: 30,
+      description: "ID unik kategori.",
+    },
+  },
+} as const;
+
+// ==========================================================
+// SCHEMA DETAIL KATEGORI
+// ==========================================================
+
+// GET /admin/categories/:id
+const schemaDetailKategori: SchemaDokumentasi = {
+  tags: TAG_KATEGORI_ADMIN,
+  summary: "Mengambil detail kategori administrator",
+  description:
+    "Mengambil informasi detail kategori berdasarkan ID kategori.",
+
+  params: schemaParamsKategori,
+};
+
+// ==========================================================
+// SCHEMA PEMBARUAN KATEGORI
+// ==========================================================
+
+// PATCH /admin/categories/:id
+const schemaUbahKategori: SchemaDokumentasi = {
+  tags: TAG_KATEGORI_ADMIN,
+  summary: "Memperbarui kategori",
+  description:
+    "Memperbarui informasi kategori berdasarkan ID kategori. Hanya properti yang dikirimkan yang akan diperbarui.",
+
+  params: schemaParamsKategori,
+
+  body: {
+    type: "object",
+    additionalProperties: false,
+    minProperties: 1,
+
+    properties: {
+      name: {
+        type: "string",
+        minLength: 1,
+        maxLength: 100,
+        description: "Nama baru kategori.",
+      },
+
+      slug: {
+        type: "string",
+        minLength: 1,
+        maxLength: 120,
+        description: "Slug baru kategori.",
+      },
+
+      description: {
+        type: ["string", "null"],
+        description: "Deskripsi baru kategori.",
+      },
+
+      imageUrl: {
+        type: ["string", "null"],
+        maxLength: 500,
+        description: "URL gambar baru kategori.",
+      },
+
+      isActive: {
+        type: "boolean",
+        description: "Status aktif kategori.",
+      },
+    },
+  },
+};
+
+// ==========================================================
+// SCHEMA PENONAKTIFAN KATEGORI
+// ==========================================================
+
+// DELETE /admin/categories/:id
+const schemaHapusKategori: SchemaDokumentasi = {
+  tags: TAG_KATEGORI_ADMIN,
+  summary: "Menonaktifkan kategori",
+  description:
+    "Menonaktifkan kategori berdasarkan ID kategori melalui mekanisme penghapusan sesuai implementasi controller.",
+
+  params: schemaParamsKategori,
+};
+
+// ==========================================================
+// PLUGIN ROUTE KATEGORI ADMINISTRATOR
+// ==========================================================
+
+// Mendaftarkan seluruh route kategori administrator.
+export const kategoriAdminRoutesPlugin: FastifyPluginAsync =
+  async (fastify): Promise<void> => {
+    // ======================================================
+    // 1. INISIALISASI DEPENDENCY
+    // ======================================================
+
+    // Menginisialisasi repository kategori.
+    const repository = new KategoriRepository(fastify.prisma);
+
+    // Menginisialisasi controller kategori.
+    const controller = createKategoriController(repository);
+
+    // ======================================================
+    // 2. MIDDLEWARE AUTENTIKASI DAN OTORISASI
+    // ======================================================
+
+    // Memastikan pengguna sudah login dan memiliki role ADMIN.
+    const preHandler: preHandlerHookHandler[] = [
+      authenticate,
+      authorize("ADMIN"),
+    ];
+
+    // ======================================================
+    // 3. DAFTAR KATEGORI ADMINISTRATOR
+    // ======================================================
+
+    // GET /admin/categories
+    fastify.get(
+      "/",
+      {
+        preHandler,
+        schema: schemaDaftarKategori,
+      },
+      controller.listAdmin,
+    );
+
+    // ======================================================
+    // 4. MEMBUAT KATEGORI
+    // ======================================================
+
+    // POST /admin/categories
+    fastify.post(
+      "/",
+      {
+        preHandler,
+        schema: schemaBuatKategori,
+      },
+      controller.create,
+    );
+
+    // ======================================================
+    // 5. DETAIL KATEGORI
+    // ======================================================
+
+    // GET /admin/categories/:id
+    fastify.get<{ Params: { id: string } }>(
+      "/:id",
+      {
+        preHandler,
+        schema: schemaDetailKategori,
+      },
+      controller.getAdminById,
+    );
+
+    // ======================================================
+    // 6. MEMPERBARUI KATEGORI
+    // ======================================================
+
+    // PATCH /admin/categories/:id
+    fastify.patch<{ Params: { id: string } }>(
+      "/:id",
+      {
+        preHandler,
+        schema: schemaUbahKategori,
+      },
+      controller.update,
+    );
+
+    // ======================================================
+    // 7. MENONAKTIFKAN KATEGORI
+    // ======================================================
+
+    // DELETE /admin/categories/:id
+    fastify.delete<{ Params: { id: string } }>(
+      "/:id",
+      {
+        preHandler,
+        schema: schemaHapusKategori,
+      },
+      controller.delete,
+    );
+
+    // ======================================================
+    // 8. LOG REGISTRASI ROUTE
+    // ======================================================
+
+    fastify.log.info(
+      "Route kategori administrator berhasil didaftarkan.",
+    );
+  };
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\kategori\kategori.controller.ts  
+ echo ==========================================================  
+ type "src\modules\kategori\kategori.controller.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\kategori\kategori.controller.ts
+==========================================================
+import type { FastifyReply, FastifyRequest } from "fastify";
+
+import { AppError } from "../../shared/errors/app-error.js";
+
+import type {
+  KategoriRepository,
+  FilterKategoriAdmin,
+  DataBuatKategori,
+  DataUbahKategori,
+} from "./kategori.repository.js";
+
+interface QueryKategoriAdmin {
+  page?: number | string;
+  limit?: number | string;
+  search?: string;
+  isActive?: boolean | string;
+}
+
+interface ParameterKategori {
+  id: string;
+}
+
+interface BodyKategori {
+  name?: string;
+  slug?: string;
+  description?: string | null;
+  imageUrl?: string | null;
+  isActive?: boolean;
+}
+
+const BATAS_HALAMAN = 100;
+const BATAS_PAGE = 1_000_000;
+const BATAS_PENCARIAN = 100;
+const BATAS_NAMA = 100;
+const BATAS_SLUG = 120;
+const BATAS_IMAGE_URL = 500;
+
+// Membuat slug kategori tanpa menggunakan regular expression.
+function buatSlug(nilai: string): string {
+  const teks = nilai.normalize("NFKD").toLowerCase().trim();
+
+  const hasil: string[] = [];
+  let pemisahTertunda = false;
+
+  for (const karakter of teks) {
+    const kodeKarakter = karakter.codePointAt(0);
+
+    if (kodeKarakter === undefined) {
+      continue;
+    }
+
+    // Menghapus tanda diakritik hasil normalisasi Unicode.
+    if (kodeKarakter >= 0x0300 && kodeKarakter <= 0x036f) {
+      continue;
+    }
+
+    // Mempertahankan hanya huruf ASCII dan angka.
+    const karakterValid =
+      (kodeKarakter >= 0x61 && kodeKarakter <= 0x7a) ||
+      (kodeKarakter >= 0x30 && kodeKarakter <= 0x39);
+
+    if (!karakterValid) {
+      // Menyiapkan satu pemisah untuk karakter berikutnya.
+      if (hasil.length > 0) {
+        pemisahTertunda = true;
+      }
+
+      continue;
+    }
+
+    // Menambahkan satu tanda hubung di antara kelompok karakter.
+    if (pemisahTertunda) {
+      hasil.push("-");
+      pemisahTertunda = false;
+    }
+
+    hasil.push(karakter);
+  }
+
+  return hasil.join("");
+}
+
+// Memvalidasi teks kategori.
+function validasiTeks(
+  nilai: unknown,
+  namaField: string,
+  batas: number,
+): string {
+  const teks = typeof nilai === "string" ? nilai.trim() : "";
+
+  if (teks.length === 0 || teks.length > batas) {
+    throw new AppError(
+      `${namaField} wajib diisi dan maksimal ${batas} karakter.`,
+      400,
+      "CATEGORY_FIELD_INVALID",
+    );
+  }
+
+  return teks;
+}
+
+// Memeriksa keberadaan karakter kontrol dan spasi ASCII.
+function mengandungKarakterTidakValid(nilai: string): boolean {
+  for (const karakter of nilai) {
+    const kodeKarakter = karakter.codePointAt(0);
+
+    if (kodeKarakter !== undefined && kodeKarakter <= 0x20) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+// Memvalidasi URL gambar atau path lokal storage.
+function validasiImageUrl(nilai: string | null | undefined): string | null {
+  if (nilai === undefined || nilai === null) {
+    return null;
+  }
+
+  const value = nilai.trim();
+
+  if (!value) {
+    return null;
+  }
+
+  if (value.length > BATAS_IMAGE_URL || mengandungKarakterTidakValid(value)) {
+    throw new AppError(
+      "URL gambar kategori tidak valid.",
+      400,
+      "CATEGORY_IMAGE_URL_INVALID",
+    );
+  }
+
+  // Mendukung path publik dari local storage.
+  if (
+    value.startsWith("/") &&
+    !value.startsWith("//") &&
+    !value.includes("\\")
+  ) {
+    const segments = value.split("/").slice(1);
+
+    if (segments.some((segment) => segment === "." || segment === "..")) {
+      throw new AppError(
+        "Path gambar kategori tidak valid.",
+        400,
+        "CATEGORY_IMAGE_URL_INVALID",
+      );
+    }
+
+    return value;
+  }
+
+  // Memastikan URL eksternal memakai HTTP atau HTTPS.
+  try {
+    const url = new URL(value);
+
+    if (
+      (url.protocol !== "http:" && url.protocol !== "https:") ||
+      !url.hostname ||
+      url.username ||
+      url.password
+    ) {
+      throw new Error("URL gambar tidak valid.");
+    }
+
+    return url.toString();
+  } catch {
+    throw new AppError(
+      "URL gambar kategori tidak valid.",
+      400,
+      "CATEGORY_IMAGE_URL_INVALID",
+    );
+  }
+}
+
+// Mengubah pagination menjadi angka yang aman.
+function ambilAngkaPagination(
+  nilai: number | string | undefined,
+  nilaiDefault: number,
+  maksimum: number,
+): number {
+  if (nilai === undefined || nilai === "") {
+    return nilaiDefault;
+  }
+
+  const angka = Number(nilai);
+
+  if (!Number.isSafeInteger(angka) || angka < 1) {
+    return nilaiDefault;
+  }
+
+  return Math.min(angka, maksimum);
+}
+
+// Mengubah query isActive menjadi boolean.
+function ambilStatusAktif(
+  nilai: boolean | string | undefined,
+): boolean | undefined {
+  if (typeof nilai === "boolean") {
+    return nilai;
+  }
+
+  if (nilai === "true") {
+    return true;
+  }
+
+  if (nilai === "false") {
+    return false;
+  }
+
+  return undefined;
+}
+
+// Factory controller kategori.
+export function createKategoriController(repository: KategoriRepository) {
+  return {
+    // Mengambil daftar kategori administrator.
+    // Mengambil daftar kategori administrator.
+    listAdmin: async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<FastifyReply> => {
+      const query = request.query as QueryKategoriAdmin;
+
+      const limit = ambilAngkaPagination(query.limit, 10, BATAS_HALAMAN);
+
+      const page = ambilAngkaPagination(
+        query.page,
+        1,
+        Math.min(BATAS_PAGE, Math.floor(2_147_483_647 / limit)),
+      );
+
+      const search =
+        typeof query.search === "string"
+          ? query.search.trim().slice(0, BATAS_PENCARIAN) || undefined
+          : undefined;
+
+      const isActive = ambilStatusAktif(query.isActive);
+
+      // Hanya memasukkan filter yang memiliki nilai.
+      const filter: FilterKategoriAdmin = {
+        ...(search === undefined ? {} : { search }),
+        ...(isActive === undefined ? {} : { isActive }),
+        skip: (page - 1) * limit,
+        take: limit,
+      };
+
+      const hasil = await repository.findManyAdmin(filter);
+
+      const categories = hasil.items.map((item) => ({
+        id: item.id,
+        name: item.name,
+        slug: item.slug,
+        description: item.description,
+        imageUrl: item.imageUrl,
+        isActive: item.isActive,
+        productsCount: item._count.products,
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+      }));
+
+      return reply.code(200).send({
+        success: true,
+        message: "Daftar kategori berhasil diambil.",
+        data: {
+          categories,
+          pagination: {
+            page,
+            limit,
+            total: hasil.total,
+            totalPages: Math.ceil(hasil.total / limit),
+          },
+        },
+      });
+    },
+
+    // Mengambil detail kategori.
+    getAdminById: async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<FastifyReply> => {
+      const { id } = request.params as ParameterKategori;
+
+      const category = await repository.findById(id);
+
+      if (!category) {
+        throw new AppError(
+          "Kategori tidak ditemukan.",
+          404,
+          "CATEGORY_NOT_FOUND",
+        );
+      }
+
+      return reply.code(200).send({
+        success: true,
+        message: "Detail kategori berhasil diambil.",
+        data: {
+          ...category,
+          productsCount: category._count.products,
+        },
+      });
+    },
+
+    // Membuat kategori baru.
+    create: async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<FastifyReply> => {
+      const body = request.body as BodyKategori;
+
+      const name = validasiTeks(body.name, "Nama kategori", BATAS_NAMA);
+
+      const slug = buatSlug(body.slug?.trim() || name);
+
+      if (!slug || slug.length > BATAS_SLUG) {
+        throw new AppError(
+          "Slug kategori tidak valid.",
+          400,
+          "CATEGORY_SLUG_INVALID",
+        );
+      }
+
+      const existing = await repository.findBySlug(slug);
+
+      if (existing) {
+        throw new AppError(
+          "Slug kategori sudah digunakan.",
+          409,
+          "CATEGORY_SLUG_CONFLICT",
+        );
+      }
+
+      const data: DataBuatKategori = {
+        name,
+        slug,
+        description: body.description?.trim() || null,
+        imageUrl: validasiImageUrl(body.imageUrl),
+        isActive: body.isActive ?? true,
+      };
+
+      const category = await repository.create(data);
+
+      return reply.code(201).send({
+        success: true,
+        message: "Kategori berhasil dibuat.",
+        data: {
+          ...category,
+          productsCount: category._count.products,
+        },
+      });
+    },
+
+    // Memperbarui informasi kategori.
+    update: async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<FastifyReply> => {
+      const { id } = request.params as ParameterKategori;
+
+      const body = request.body as BodyKategori;
+
+      const existing = await repository.findById(id);
+
+      if (!existing) {
+        throw new AppError(
+          "Kategori tidak ditemukan.",
+          404,
+          "CATEGORY_NOT_FOUND",
+        );
+      }
+
+      const name =
+        body.name === undefined
+          ? existing.name
+          : validasiTeks(body.name, "Nama kategori", BATAS_NAMA);
+
+      const slug =
+        body.slug === undefined && body.name === undefined
+          ? existing.slug
+          : buatSlug(body.slug?.trim() || name);
+
+      if (!slug || slug.length > BATAS_SLUG) {
+        throw new AppError(
+          "Slug kategori tidak valid.",
+          400,
+          "CATEGORY_SLUG_INVALID",
+        );
+      }
+
+      const duplicate = await repository.findBySlug(slug, id);
+
+      if (duplicate) {
+        throw new AppError(
+          "Slug kategori sudah digunakan kategori lain.",
+          409,
+          "CATEGORY_SLUG_CONFLICT",
+        );
+      }
+
+      const data: DataUbahKategori = {};
+
+      if (body.name !== undefined) {
+        data.name = name;
+      }
+
+      if (body.slug !== undefined || body.name !== undefined) {
+        data.slug = slug;
+      }
+
+      if (body.description !== undefined) {
+        data.description = body.description?.trim() || null;
+      }
+
+      if (body.imageUrl !== undefined) {
+        data.imageUrl = validasiImageUrl(body.imageUrl);
+      }
+
+      if (body.isActive !== undefined) {
+        data.isActive = body.isActive;
+      }
+
+      const category = await repository.update(id, data);
+
+      return reply.code(200).send({
+        success: true,
+        message: "Kategori berhasil diperbarui.",
+        data: {
+          ...category,
+          productsCount: category._count.products,
+        },
+      });
+    },
+
+    // Menonaktifkan kategori tanpa menghapus histori produk.
+    delete: async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<FastifyReply> => {
+      const { id } = request.params as ParameterKategori;
+
+      const existing = await repository.findById(id);
+
+      if (!existing) {
+        throw new AppError(
+          "Kategori tidak ditemukan.",
+          404,
+          "CATEGORY_NOT_FOUND",
+        );
+      }
+
+      const productsCount = await repository.countProducts(id);
+
+      const category = await repository.softDelete(id);
+
+      return reply.code(200).send({
+        success: true,
+        message:
+          productsCount > 0
+            ? "Kategori dinonaktifkan. Produk yang menggunakan kategori ini tetap dipertahankan."
+            : "Kategori berhasil dinonaktifkan.",
+        data: {
+          ...category,
+          productsCount,
+        },
+      });
+    },
+  };
+}
+
+export default createKategoriController;
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\kategori\kategori.repository.ts  
+ echo ==========================================================  
+ type "src\modules\kategori\kategori.repository.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\kategori\kategori.repository.ts
+==========================================================
+import type { Prisma, PrismaClient } from "../../generated/prisma/client.js";
+
+const KATEGORI_ADMIN_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  description: true,
+  imageUrl: true,
+  isActive: true,
+  createdAt: true,
+  updatedAt: true,
+  _count: {
+    select: {
+      products: true,
+    },
+  },
+} satisfies Prisma.CategorySelect;
+
+export interface FilterKategoriAdmin {
+  search?: string;
+  isActive?: boolean;
+  skip: number;
+  take: number;
+}
+
+export interface DataBuatKategori {
+  name: string;
+  slug: string;
+  description?: string | null;
+  imageUrl?: string | null;
+  isActive?: boolean;
+}
+
+export type DataUbahKategori = Partial<DataBuatKategori>;
+
+export class KategoriRepository {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  // Mengambil daftar kategori untuk panel administrator.
+  async findManyAdmin(filter: FilterKategoriAdmin) {
+    const where: Prisma.CategoryWhereInput = {};
+
+    if (filter.search) {
+      where.OR = [
+        {
+          name: {
+            contains: filter.search,
+          },
+        },
+        {
+          slug: {
+            contains: filter.search,
+          },
+        },
+      ];
+    }
+
+    if (filter.isActive !== undefined) {
+      where.isActive = filter.isActive;
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.category.findMany({
+        where,
+        select: KATEGORI_ADMIN_SELECT,
+        orderBy: [
+          {
+            name: "asc",
+          },
+          {
+            createdAt: "desc",
+          },
+        ],
+        skip: filter.skip,
+        take: filter.take,
+      }),
+
+      this.prisma.category.count({
+        where,
+      }),
+    ]);
+
+    return {
+      items,
+      total,
+    };
+  }
+
+  // Mengambil detail kategori berdasarkan ID.
+  async findById(id: string) {
+    return this.prisma.category.findUnique({
+      where: {
+        id,
+      },
+      select: KATEGORI_ADMIN_SELECT,
+    });
+  }
+
+  // Mencari slug kategori dan mengecualikan ID tertentu.
+  async findBySlug(slug: string, excludeId?: string) {
+    const where: Prisma.CategoryWhereInput = {
+      slug,
+    };
+
+    if (excludeId) {
+      where.id = {
+        not: excludeId,
+      };
+    }
+
+    return this.prisma.category.findFirst({
+      where,
+      select: {
+        id: true,
+        slug: true,
+      },
+    });
+  }
+
+  // Membuat kategori baru.
+  async create(data: DataBuatKategori) {
+    return this.prisma.category.create({
+      data,
+      select: KATEGORI_ADMIN_SELECT,
+    });
+  }
+
+  // Memperbarui informasi kategori.
+  async update(id: string, data: DataUbahKategori) {
+    return this.prisma.category.update({
+      where: {
+        id,
+      },
+      data,
+      select: KATEGORI_ADMIN_SELECT,
+    });
+  }
+
+  // Menghitung produk yang menggunakan kategori.
+  async countProducts(categoryId: string): Promise<number> {
+    return this.prisma.product.count({
+      where: {
+        categoryId,
+      },
+    });
+  }
+
+  // Menonaktifkan kategori tanpa memutus histori produk.
+  async softDelete(id: string) {
+    return this.prisma.category.update({
+      where: {
+        id,
+      },
+      data: {
+        isActive: false,
+      },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        isActive: true,
+      },
+    });
+  }
+}
+
+export default KategoriRepository;
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\kategori\kategori.schema.ts  
+ echo ==========================================================  
+ type "src\modules\kategori\kategori.schema.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\kategori\kategori.schema.ts
+==========================================================
+import { z } from "zod";
+
+export const daftarKategoriSchema = z
+  .object({
+    q: z
+      .string()
+      .trim()
+      .max(100, "Pencarian maksimal 100 karakter.")
+      .optional(),
+
+    page: z.coerce.number().int().min(1).default(1),
+
+    limit: z.coerce.number().int().min(1).max(100).default(12),
+
+    sort: z.enum(["name_asc", "newest"]).default("name_asc"),
+  })
+  .strict();
+
+export const kategoriSlugSchema = z
+  .object({
+    slug: z
+      .string()
+      .trim()
+      .min(1, "Slug kategori wajib diisi.")
+      .max(120, "Slug kategori terlalu panjang.")
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Format slug kategori tidak valid."),
+  })
+  .strict();
+
+export type DaftarKategoriInput = z.infer<typeof daftarKategoriSchema>;
+
+export type KategoriSlugInput = z.infer<typeof kategoriSlugSchema>;
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\kategori\kategori.service.ts  
+ echo ==========================================================  
+ type "src\modules\kategori\kategori.service.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\kategori\kategori.service.ts
+==========================================================
+import type { PrismaClient } from "../../generated/prisma/client.js";
+
+import { AppError } from "../../shared/errors/app-error.js";
+
+import {
+  buatPagination,
+  buatPaginationMeta,
+} from "../../shared/utils/pagination.js";
+
+import type {
+  DaftarKategoriInput,
+  KategoriSlugInput,
+} from "./kategori.schema.js";
+
+export class KategoriService {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async daftar(input: DaftarKategoriInput) {
+    const pagination = buatPagination({
+      page: input.page,
+      limit: input.limit,
+    });
+
+    const where = {
+      isActive: true,
+
+      ...(input.q
+        ? {
+            OR: [
+              {
+                name: {
+                  contains: input.q,
+                },
+              },
+              {
+                description: {
+                  contains: input.q,
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+
+    const orderBy =
+      input.sort === "newest"
+        ? { createdAt: "desc" as const }
+        : { name: "asc" as const };
+
+    const [kategori, totalItems] = await Promise.all([
+      this.prisma.category.findMany({
+        where,
+        skip: pagination.skip,
+        take: pagination.limit,
+        orderBy,
+
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          description: true,
+          imageUrl: true,
+          createdAt: true,
+
+          _count: {
+            select: {
+              products: {
+                where: {
+                  isActive: true,
+                },
+              },
+            },
+          },
+        },
+      }),
+
+      this.prisma.category.count({
+        where,
+      }),
+    ]);
+
+    const items = kategori.map(({ _count, ...data }) => ({
+      ...data,
+      productsCount: _count.products,
+    }));
+
+    return {
+      items,
+      meta: buatPaginationMeta(totalItems, pagination.page, pagination.limit),
+    };
+  }
+
+  async detail(input: KategoriSlugInput) {
+    const kategori = await this.prisma.category.findFirst({
+      where: {
+        slug: input.slug,
+        isActive: true,
+      },
+
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        description: true,
+        imageUrl: true,
+        createdAt: true,
+
+        _count: {
+          select: {
+            products: {
+              where: {
+                isActive: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!kategori) {
+      throw new AppError(
+        "Kategori tidak ditemukan.",
+        404,
+        "CATEGORY_NOT_FOUND",
+      );
+    }
+
+    const { _count, ...data } = kategori;
+
+    return {
+      ...data,
+      productsCount: _count.products,
+    };
+  }
+}
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\pencarian\pencarian.routes.ts  
+ echo ==========================================================  
+ type "src\modules\pencarian\pencarian.routes.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\pencarian\pencarian.routes.ts
+==========================================================
+import type {
+  FastifyPluginCallback,
+  FastifySchema,
+} from "fastify";
+
+import { PencarianService } from "./pencarian.service.js";
+
+import {
+  pencarianQuerySchema,
+  saranPencarianQuerySchema,
+} from "./pencarian.schema.js";
+
+// ==========================================================
+// TIPE DOKUMENTASI SWAGGER
+// ==========================================================
+
+// Metadata tambahan untuk dokumentasi Swagger.
+type SchemaDokumentasi = FastifySchema & {
+  tags?: string[];
+  summary?: string;
+  description?: string;
+};
+
+// ==========================================================
+// KONSTANTA DOKUMENTASI
+// ==========================================================
+
+const TAG_PENCARIAN = ["Pencarian"];
+
+// ==========================================================
+// SCHEMA SARAN PENCARIAN
+// ==========================================================
+
+// GET /search/suggestions?q=kamera
+const schemaSaranPencarian: SchemaDokumentasi = {
+  tags: TAG_PENCARIAN,
+  summary: "Mengambil saran pencarian produk",
+  description:
+    "Mengambil rekomendasi atau saran kata kunci pencarian berdasarkan teks yang dimasukkan pengguna.",
+
+  querystring: {
+    type: "object",
+
+    properties: {
+      q: {
+        type: "string",
+        description: "Kata kunci untuk mendapatkan saran pencarian.",
+      },
+    },
+  },
+
+  response: {
+    400: {
+      description: "Parameter saran pencarian tidak valid.",
+      type: "object",
+      properties: {
+        success: {
+          type: "boolean",
+          const: false,
+        },
+        message: {
+          type: "string",
+        },
+        errors: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              field: {
+                type: "string",
+              },
+              message: {
+                type: "string",
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
+// ==========================================================
+// SCHEMA PENCARIAN PRODUK
+// ==========================================================
+
+// GET /search?q=kamera&page=1&limit=12
+const schemaPencarianProduk: SchemaDokumentasi = {
+  tags: TAG_PENCARIAN,
+  summary: "Melakukan pencarian produk",
+  description:
+    "Mencari produk berdasarkan kata kunci dan menampilkan hasil pencarian dengan dukungan pagination.",
+
+  querystring: {
+    type: "object",
+
+    properties: {
+      q: {
+        type: "string",
+        description: "Kata kunci pencarian produk.",
+      },
+
+      page: {
+        type: "integer",
+        description: "Nomor halaman hasil pencarian.",
+      },
+
+      limit: {
+        type: "integer",
+        description: "Jumlah produk yang ditampilkan dalam satu halaman.",
+      },
+    },
+  },
+
+  response: {
+    400: {
+      description: "Parameter pencarian tidak valid.",
+      type: "object",
+      properties: {
+        success: {
+          type: "boolean",
+          const: false,
+        },
+        message: {
+          type: "string",
+        },
+        errors: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              field: {
+                type: "string",
+              },
+              message: {
+                type: "string",
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
+// ==========================================================
+// ROUTE PENCARIAN PRODUK
+// ==========================================================
+
+// Mendaftarkan seluruh endpoint pencarian produk.
+const pencarianRoutes: FastifyPluginCallback = (
+  fastify,
+  _options,
+  done,
+) => {
+  // ========================================================
+  // 1. INISIALISASI SERVICE
+  // ========================================================
+
+  // Menginisialisasi service pencarian produk.
+  const pencarianService = new PencarianService();
+
+  // ========================================================
+  // 2. SARAN PENCARIAN
+  // ========================================================
+
+  // GET /search/suggestions?q=kamera
+  fastify.get(
+    "/suggestions",
+    {
+      schema: schemaSaranPencarian,
+    },
+    async (request, reply) => {
+      // Memvalidasi query menggunakan Zod.
+      const validasi = saranPencarianQuerySchema.safeParse(
+        request.query,
+      );
+
+      // Mengembalikan detail kesalahan validasi.
+      if (!validasi.success) {
+        return reply.code(400).send({
+          success: false,
+          message: "Parameter saran pencarian tidak valid.",
+          errors: validasi.error.issues.map((issue) => ({
+            field: issue.path.join("."),
+            message: issue.message,
+          })),
+        });
+      }
+
+      // Mengambil saran pencarian melalui service.
+      const hasil = await pencarianService.saran(validasi.data);
+
+      return reply.code(200).send({
+        success: true,
+        message: "Saran pencarian berhasil diambil.",
+        ...hasil,
+      });
+    },
+  );
+
+  // ========================================================
+  // 3. PENCARIAN PRODUK
+  // ========================================================
+
+  // GET /search?q=kamera&page=1&limit=12
+  fastify.get(
+    "/",
+    {
+      schema: schemaPencarianProduk,
+    },
+    async (request, reply) => {
+      // Memvalidasi query menggunakan Zod.
+      const validasi = pencarianQuerySchema.safeParse(
+        request.query,
+      );
+
+      // Mengembalikan detail kesalahan validasi.
+      if (!validasi.success) {
+        return reply.code(400).send({
+          success: false,
+          message: "Parameter pencarian tidak valid.",
+          errors: validasi.error.issues.map((issue) => ({
+            field: issue.path.join("."),
+            message: issue.message,
+          })),
+        });
+      }
+
+      // Melakukan pencarian produk melalui service.
+      const hasil = await pencarianService.cari(validasi.data);
+
+      return reply.code(200).send({
+        success: true,
+        message: "Pencarian produk berhasil.",
+        ...hasil,
+      });
+    },
+  );
+
+  // ========================================================
+  // 4. LOG REGISTRASI ROUTE
+  // ========================================================
+
+  fastify.log.info(
+    "Route pencarian produk berhasil didaftarkan.",
+  );
+
+  done();
+};
+
+export default pencarianRoutes;
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\pencarian\pencarian.schema.ts  
+ echo ==========================================================  
+ type "src\modules\pencarian\pencarian.schema.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\pencarian\pencarian.schema.ts
+==========================================================
+import { z } from "zod";
+
+// Batas nilai harga untuk menjaga keamanan input numerik.
+const BATAS_HARGA = Number.MAX_SAFE_INTEGER;
+
+// Batas nomor halaman.
+const BATAS_HALAMAN = 100_000;
+
+// Pilihan pengurutan hasil pencarian.
+export const urutanPencarianSchema = z.enum([
+  "relevance",
+  "newest",
+  "price_asc",
+  "price_desc",
+]);
+
+// Normalisasi kata kunci pencarian.
+const kataKunciSchema = z
+  .string()
+  .trim()
+  .max(120, "Kata kunci terlalu panjang.")
+  .transform((nilai) => nilai.normalize("NFKC").replace(/\s+/g, " "));
+
+// Normalisasi slug kategori.
+const kategoriSchema = z
+  .string()
+  .trim()
+  .min(1, "Kategori tidak boleh kosong.")
+  .max(120, "Slug kategori terlalu panjang.")
+  .transform((nilai) => nilai.normalize("NFKC").toLowerCase());
+
+// Normalisasi nama merek.
+const merekSchema = z
+  .string()
+  .trim()
+  .min(1, "Nama merek tidak boleh kosong.")
+  .max(100, "Nama merek terlalu panjang.")
+  .transform((nilai) => nilai.normalize("NFKC"));
+
+// Mengubah input angka dari query menjadi number.
+function normalisasiAngkaQuery(nilai: unknown): unknown {
+  if (nilai === undefined || nilai === null) {
+    return undefined;
+  }
+
+  if (typeof nilai === "string") {
+    const hasil = nilai.trim();
+
+    return hasil === "" ? undefined : Number(hasil);
+  }
+
+  return nilai;
+}
+
+// Validasi parameter harga.
+// Nilai kosong diperlakukan sebagai tidak ada filter.
+const hargaQuerySchema = z.preprocess(
+  normalisasiAngkaQuery,
+  z
+    .number()
+    .nonnegative("Harga tidak boleh negatif.")
+    .max(BATAS_HARGA, "Harga melebihi batas maksimum.")
+    .optional(),
+);
+
+// Validasi nomor halaman.
+const halamanQuerySchema = z.preprocess(
+  normalisasiAngkaQuery,
+  z
+    .number()
+    .int("Nomor halaman harus berupa bilangan bulat.")
+    .min(1, "Nomor halaman minimal 1.")
+    .max(BATAS_HALAMAN, "Nomor halaman terlalu besar.")
+    .default(1),
+);
+
+// Validasi jumlah hasil per halaman.
+const limitQuerySchema = z.preprocess(
+  normalisasiAngkaQuery,
+  z
+    .number()
+    .int("Limit harus berupa bilangan bulat.")
+    .min(1, "Limit minimal 1.")
+    .max(48, "Limit maksimal 48.")
+    .default(12),
+);
+
+// Validasi parameter pencarian produk.
+export const pencarianQuerySchema = z
+  .strictObject({
+    q: kataKunciSchema.default(""),
+
+    category: kategoriSchema.optional(),
+
+    brand: merekSchema.optional(),
+
+    minPrice: hargaQuerySchema,
+
+    maxPrice: hargaQuerySchema,
+
+    page: halamanQuerySchema,
+
+    limit: limitQuerySchema,
+
+    sort: urutanPencarianSchema.default("relevance"),
+  })
+  .superRefine((value, context) => {
+    // Memastikan rentang harga tidak terbalik.
+    if (
+      value.minPrice !== undefined &&
+      value.maxPrice !== undefined &&
+      value.minPrice > value.maxPrice
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["maxPrice"],
+        message:
+          "Harga maksimum harus lebih besar atau sama dengan harga minimum.",
+      });
+    }
+  });
+
+// Validasi parameter saran pencarian.
+export const saranPencarianQuerySchema = z.strictObject({
+  q: z
+    .string()
+    .trim()
+    .min(2, "Masukkan minimal 2 karakter.")
+    .max(80, "Kata kunci terlalu panjang.")
+    .transform((nilai) => nilai.normalize("NFKC").replace(/\s+/g, " ")),
+});
+
+// Tipe input pencarian produk.
+export type PencarianQueryInput = z.infer<typeof pencarianQuerySchema>;
+
+// Tipe input saran pencarian.
+export type SaranPencarianQueryInput = z.infer<
+  typeof saranPencarianQuerySchema
+>;
+
+// Tipe pilihan pengurutan.
+export type UrutanPencarian = z.infer<typeof urutanPencarianSchema>;
+
+C:\Users\acer\Downloads\ZUGOCAM\backend>(
+echo. 
+ echo ==========================================================  
+ echo SOURCE: src\modules\pencarian\pencarian.service.ts  
+ echo ==========================================================  
+ type "src\modules\pencarian\pencarian.service.ts" 
+) 
+
+==========================================================
+SOURCE: src\modules\pencarian\pencarian.service.ts
+==========================================================
+import type { Prisma } from "../../generated/prisma/client.js";
+
+import { prisma } from "../../lib/prisma.js";
+
+import type {
+  PencarianQueryInput,
+  SaranPencarianQueryInput,
+  UrutanPencarian,
+} from "./pencarian.schema.js";
+
+// Informasi produk yang ditampilkan dalam hasil pencarian.
+const PILIHAN_PRODUK = {
+  id: true,
+  name: true,
+  slug: true,
+  brand: true,
+  price: true,
+  stock: true,
+  imageUrl: true,
+  isFeatured: true,
+  category: {
+    select: {
+      name: true,
+      slug: true,
+    },
+  },
+} satisfies Prisma.ProductSelect;
+
+// Mengubah kata kunci menjadi kumpulan kata yang bersih.
+function pecahKataKunci(kataKunci: string): string[] {
+  return [
+    ...new Set(
+      kataKunci
+        .trim()
+        .split(/\s+/)
+        .filter((kata) => kata.length > 0)
+        .slice(0, 6),
+    ),
+  ];
+}
+
+// Menyiapkan filter pencarian berdasarkan setiap kata kunci.
+function buatFilterKataKunci(kataKunci: string): Prisma.ProductWhereInput[] {
+  const daftarKata = pecahKataKunci(kataKunci);
+
+  return daftarKata.map((kata): Prisma.ProductWhereInput => ({
+    OR: [
+      {
+        name: {
+          contains: kata,
+        },
+      },
+      {
+        brand: {
+          contains: kata,
+        },
+      },
+      {
+        sku: {
+          contains: kata,
+        },
+      },
+      {
+        description: {
+          contains: kata,
+        },
+      },
+      {
+        category: {
+          is: {
+            name: {
+              contains: kata,
+            },
+            isActive: true,
+          },
+        },
+      },
+      {
+        category: {
+          is: {
+            slug: {
+              contains: kata,
+            },
+            isActive: true,
+          },
+        },
+      },
+    ],
+  }));
+}
+
+// Mengatur pengurutan hasil pencarian.
+function buatUrutanPencarian(
+  sort: UrutanPencarian,
+): Prisma.ProductOrderByWithRelationInput[] {
+  switch (sort) {
+    case "newest":
+      return [{ createdAt: "desc" }];
+
+    case "price_asc":
+      return [{ price: "asc" }, { createdAt: "desc" }];
+
+    case "price_desc":
+      return [{ price: "desc" }, { createdAt: "desc" }];
+
+    case "relevance":
+    default:
+      return [{ isFeatured: "desc" }, { createdAt: "desc" }];
+  }
+}
+
+// Menyiapkan bentuk data produk untuk frontend.
+function serialisasiProduk<
+  T extends {
+    price: {
+      toString(): string;
+    };
+  },
+>(produk: T) {
+  return {
+    ...produk,
+    price: produk.price.toString(),
+  };
+}
+
+// Service utama pencarian produk.
+export class PencarianService {
+  // Mencari produk aktif berdasarkan filter dan kata kunci.
+  async cari(input: PencarianQueryInput) {
+    const filter: Prisma.ProductWhereInput[] = [
+      {
+        isActive: true,
+      },
+      {
+        category: {
+          is: {
+            isActive: true,
+          },
+        },
+      },
+    ];
+
+    // Menambahkan filter kata kunci.
+    filter.push(...buatFilterKataKunci(input.q));
+
+    // Menambahkan filter kategori.
+    if (input.category) {
+      filter.push({
+        category: {
+          is: {
+            slug: input.category,
+            isActive: true,
+          },
+        },
+      });
+    }
+
+    // Menambahkan filter merek.
+    if (input.brand) {
+      filter.push({
+        brand: {
+          contains: input.brand,
+        },
+      });
+    }
+
+    // Menambahkan filter rentang harga.
+    if (input.minPrice !== undefined || input.maxPrice !== undefined) {
+      filter.push({
+        price: {
+          ...(input.minPrice !== undefined ? { gte: input.minPrice } : {}),
+          ...(input.maxPrice !== undefined ? { lte: input.maxPrice } : {}),
+        },
+      });
+    }
+
+    const where: Prisma.ProductWhereInput = {
+      AND: filter,
+    };
+
+    const skip = (input.page - 1) * input.limit;
+
+    const orderBy = buatUrutanPencarian(input.sort);
+
+    // Mengambil jumlah data dan hasil pencarian secara bersamaan.
+    const [totalItems, products] = await Promise.all([
+      prisma.product.count({
+        where,
+      }),
+
+      prisma.product.findMany({
+        where,
+        select: PILIHAN_PRODUK,
+        orderBy,
+        skip,
+        take: input.limit,
+      }),
+    ]);
+
+    const totalPages = Math.ceil(totalItems / input.limit);
+
+    return {
+      query: input.q,
+      data: products.map(serialisasiProduk),
+      meta: {
+        page: input.page,
+        limit: input.limit,
+        totalItems,
+        totalPages,
+      },
+    };
+  }
+
+  // Mengambil saran produk berdasarkan kata kunci.
+  async saran(input: SaranPencarianQueryInput) {
+    const filter: Prisma.ProductWhereInput[] = [
+      {
+        isActive: true,
+      },
+      {
+        category: {
+          is: {
+            isActive: true,
+          },
+        },
+      },
+      ...buatFilterKataKunci(input.q),
+    ];
+
+    const products = await prisma.product.findMany({
+      where: {
+        AND: filter,
+      },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        brand: true,
+        price: true,
+        imageUrl: true,
+        category: {
+          select: {
+            name: true,
+            slug: true,
+          },
+        },
+      },
+      orderBy: [{ isFeatured: "desc" }, { createdAt: "desc" }],
+      take: 8,
+    });
+
+    return {
+      query: input.q,
+      data: products.map(serialisasiProduk),
+    };
+  }
+}

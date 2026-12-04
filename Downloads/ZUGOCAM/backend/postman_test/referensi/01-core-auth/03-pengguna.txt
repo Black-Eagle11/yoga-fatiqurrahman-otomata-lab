@@ -1,0 +1,1052 @@
+
+==========================================================================================
+FILE: src/modules/pengguna/pengguna.controller.ts
+==========================================================================================
+import type { FastifyReply, FastifyRequest } from "fastify";
+
+import { AppError } from "../../shared/errors/app-error.js";
+
+import {
+  buatAlamatSchema,
+  idAlamatParamsSchema,
+  ubahAlamatSchema,
+  ubahProfilSchema,
+} from "./pengguna.schema.js";
+
+import { PenggunaService } from "./pengguna.service.js";
+
+export class PenggunaController {
+  constructor(private readonly service: PenggunaService) {}
+
+  private ambilUserId(request: FastifyRequest): string {
+    const userId = request.user.sub;
+
+    if (typeof userId !== "string" || !userId.trim()) {
+      throw new AppError(
+        "Identitas pengguna tidak valid.",
+        401,
+        "AUTHENTICATION_REQUIRED",
+      );
+    }
+
+    return userId;
+  }
+
+  async ambilProfil(request: FastifyRequest, reply: FastifyReply) {
+    const data = await this.service.ambilProfil(this.ambilUserId(request));
+
+    return reply.code(200).send({
+      success: true,
+      message: "Profil berhasil diambil.",
+      data,
+      requestId: request.id,
+    });
+  }
+
+  async ubahProfil(request: FastifyRequest, reply: FastifyReply) {
+    const validasi = ubahProfilSchema.safeParse(request.body);
+
+    if (!validasi.success) {
+      return reply.code(400).send({
+        success: false,
+        message: "Data profil tidak valid.",
+        errors: validasi.error.issues.map((issue) => ({
+          field: issue.path.join("."),
+          message: issue.message,
+        })),
+        requestId: request.id,
+      });
+    }
+
+    const data = await this.service.ubahProfil(
+      this.ambilUserId(request),
+      validasi.data,
+    );
+
+    return reply.code(200).send({
+      success: true,
+      message: "Profil berhasil diperbarui.",
+      data,
+      requestId: request.id,
+    });
+  }
+
+  async daftarAlamat(request: FastifyRequest, reply: FastifyReply) {
+    const data = await this.service.daftarAlamat(this.ambilUserId(request));
+
+    return reply.code(200).send({
+      success: true,
+      message: "Alamat berhasil diambil.",
+      data,
+      requestId: request.id,
+    });
+  }
+
+  async buatAlamat(request: FastifyRequest, reply: FastifyReply) {
+    const validasi = buatAlamatSchema.safeParse(request.body);
+
+    if (!validasi.success) {
+      return reply.code(400).send({
+        success: false,
+        message: "Data alamat tidak valid.",
+        errors: validasi.error.issues.map((issue) => ({
+          field: issue.path.join("."),
+          message: issue.message,
+        })),
+        requestId: request.id,
+      });
+    }
+
+    const data = await this.service.buatAlamat(
+      this.ambilUserId(request),
+      validasi.data,
+    );
+
+    return reply.code(201).send({
+      success: true,
+      message: "Alamat berhasil ditambahkan.",
+      data,
+      requestId: request.id,
+    });
+  }
+
+  async ubahAlamat(request: FastifyRequest, reply: FastifyReply) {
+    const validasiParams = idAlamatParamsSchema.safeParse(request.params);
+
+    const validasiBody = ubahAlamatSchema.safeParse(request.body);
+
+    if (!validasiParams.success || !validasiBody.success) {
+      return reply.code(400).send({
+        success: false,
+        message: "Data perubahan alamat tidak valid.",
+        requestId: request.id,
+      });
+    }
+
+    const data = await this.service.ubahAlamat(
+      this.ambilUserId(request),
+      validasiParams.data.addressId,
+      validasiBody.data,
+    );
+
+    return reply.code(200).send({
+      success: true,
+      message: "Alamat berhasil diperbarui.",
+      data,
+      requestId: request.id,
+    });
+  }
+
+  async hapusAlamat(request: FastifyRequest, reply: FastifyReply) {
+    const validasi = idAlamatParamsSchema.safeParse(request.params);
+
+    if (!validasi.success) {
+      return reply.code(400).send({
+        success: false,
+        message: "ID alamat tidak valid.",
+        requestId: request.id,
+      });
+    }
+
+    const data = await this.service.hapusAlamat(
+      this.ambilUserId(request),
+      validasi.data.addressId,
+    );
+
+    return reply.code(200).send({
+      success: true,
+      message: "Alamat berhasil dihapus.",
+      data,
+      requestId: request.id,
+    });
+  }
+}
+
+
+
+==========================================================================================
+FILE: src/modules/pengguna/pengguna.repository.ts
+==========================================================================================
+import { Prisma, type PrismaClient } from "../../generated/prisma/client.js";
+
+import type {
+  BuatAlamatInput,
+  UbahAlamatInput,
+  UbahProfilInput,
+} from "./pengguna.schema.js";
+
+// Field profil yang boleh dikembalikan kepada pelanggan.
+const PILIHAN_PROFIL = {
+  id: true,
+  name: true,
+  email: true,
+  phone: true,
+  role: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.UserSelect;
+
+// Field alamat yang boleh dikembalikan kepada pelanggan.
+const PILIHAN_ALAMAT = {
+  id: true,
+  label: true,
+  recipientName: true,
+  phone: true,
+  province: true,
+  city: true,
+  district: true,
+  village: true,
+  postalCode: true,
+  addressLine: true,
+  deliveryNote: true,
+  isDefault: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.AddressSelect;
+
+// Konfigurasi transaksi perubahan alamat.
+const OPSI_TRANSAKSI = {
+  isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+};
+
+// Tipe client transaksi Prisma.
+type TransaksiPengguna = Prisma.TransactionClient;
+
+// Menonaktifkan status default alamat milik pengguna.
+function nonaktifkanAlamatDefault(
+  transaction: TransaksiPengguna,
+  userId: string,
+) {
+  return transaction.address.updateMany({
+    where: {
+      userId,
+      isDefault: true,
+    },
+    data: {
+      isDefault: false,
+    },
+  });
+}
+
+// Menyusun data pembaruan hanya dari field yang dikirim.
+function buatDataPerubahanAlamat(
+  input: UbahAlamatInput,
+): Prisma.AddressUpdateManyMutationInput {
+  const data: Prisma.AddressUpdateManyMutationInput = {};
+
+  if (input.label !== undefined) {
+    data.label = input.label;
+  }
+
+  if (input.recipientName !== undefined) {
+    data.recipientName = input.recipientName;
+  }
+
+  if (input.phone !== undefined) {
+    data.phone = input.phone;
+  }
+
+  if (input.province !== undefined) {
+    data.province = input.province;
+  }
+
+  if (input.city !== undefined) {
+    data.city = input.city;
+  }
+
+  if (input.district !== undefined) {
+    data.district = input.district;
+  }
+
+  if (input.village !== undefined) {
+    data.village = input.village;
+  }
+
+  if (input.postalCode !== undefined) {
+    data.postalCode = input.postalCode;
+  }
+
+  if (input.addressLine !== undefined) {
+    data.addressLine = input.addressLine;
+  }
+
+  if (input.deliveryNote !== undefined) {
+    data.deliveryNote = input.deliveryNote;
+  }
+
+  if (input.isDefault !== undefined) {
+    data.isDefault = input.isDefault;
+  }
+
+  return data;
+}
+
+// Memilih alamat pengganti ketika alamat default dinonaktifkan.
+async function aturDefaultSetelahPerubahan(
+  transaction: TransaksiPengguna,
+  userId: string,
+  addressId: string,
+): Promise<void> {
+  const alamatBerikutnya = await transaction.address.findFirst({
+    where: {
+      userId,
+      id: {
+        not: addressId,
+      },
+    },
+    orderBy: [
+      {
+        createdAt: "desc",
+      },
+      {
+        id: "desc",
+      },
+    ],
+    select: {
+      id: true,
+    },
+  });
+
+  if (!alamatBerikutnya) {
+    // Alamat terakhir harus tetap menjadi default.
+    await transaction.address.updateMany({
+      where: {
+        id: addressId,
+        userId,
+      },
+      data: {
+        isDefault: true,
+      },
+    });
+
+    return;
+  }
+
+  // Membersihkan status default sebelum memilih pengganti.
+  await nonaktifkanAlamatDefault(transaction, userId);
+
+  await transaction.address.updateMany({
+    where: {
+      id: alamatBerikutnya.id,
+      userId,
+    },
+    data: {
+      isDefault: true,
+    },
+  });
+}
+
+// Mengatur ulang alamat default setelah perubahan alamat.
+async function pulihkanAlamatDefaultJikaDiperlukan(
+  transaction: TransaksiPengguna,
+  userId: string,
+  addressId: string,
+  alamatSaatIni: {
+    isDefault: boolean;
+  },
+  input: UbahAlamatInput,
+): Promise<void> {
+  if (input.isDefault !== false || !alamatSaatIni.isDefault) {
+    return;
+  }
+
+  await aturDefaultSetelahPerubahan(transaction, userId, addressId);
+}
+
+// Memilih alamat terbaru sebagai default setelah penghapusan.
+async function aturDefaultSetelahPenghapusan(
+  transaction: TransaksiPengguna,
+  userId: string,
+): Promise<void> {
+  const alamatBerikutnya = await transaction.address.findFirst({
+    where: {
+      userId,
+    },
+    orderBy: [
+      {
+        createdAt: "desc",
+      },
+      {
+        id: "desc",
+      },
+    ],
+    select: {
+      id: true,
+    },
+  });
+
+  if (!alamatBerikutnya) {
+    return;
+  }
+
+  await nonaktifkanAlamatDefault(transaction, userId);
+
+  await transaction.address.updateMany({
+    where: {
+      id: alamatBerikutnya.id,
+      userId,
+    },
+    data: {
+      isDefault: true,
+    },
+  });
+}
+
+// Repository pengelolaan pengguna.
+export class PenggunaRepository {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  // Mengambil profil berdasarkan ID pengguna.
+  ambilProfil(userId: string) {
+    return this.prisma.user.findUnique({
+      where: {
+        id: userId,
+      },
+      select: PILIHAN_PROFIL,
+    });
+  }
+
+  // Memeriksa apakah nomor telepon digunakan pengguna lain.
+  cariPemilikNomorTelepon(phone: string, userId: string) {
+    return this.prisma.user.findFirst({
+      where: {
+        phone,
+        id: {
+          not: userId,
+        },
+      },
+      select: {
+        id: true,
+      },
+    });
+  }
+
+  // Memperbarui profil pengguna.
+  ubahProfil(userId: string, input: UbahProfilInput) {
+    const data: Prisma.UserUpdateInput = {
+      name: input.name,
+
+      ...(input.phone !== undefined
+        ? {
+            phone: input.phone?.trim() || null,
+          }
+        : {}),
+    };
+
+    return this.prisma.user.update({
+      where: {
+        id: userId,
+      },
+      data,
+      select: PILIHAN_PROFIL,
+    });
+  }
+
+  // Mengambil seluruh alamat milik pengguna.
+  daftarAlamat(userId: string) {
+    return this.prisma.address.findMany({
+      where: {
+        userId,
+      },
+      select: PILIHAN_ALAMAT,
+      orderBy: [
+        {
+          isDefault: "desc",
+        },
+        {
+          createdAt: "desc",
+        },
+        {
+          id: "desc",
+        },
+      ],
+    });
+  }
+
+  // Membuat alamat baru.
+  buatAlamat(userId: string, input: BuatAlamatInput) {
+    return this.prisma.$transaction(async (transaction) => {
+      // Menghitung alamat yang sudah dimiliki pengguna.
+      const jumlahAlamat = await transaction.address.count({
+        where: {
+          userId,
+        },
+      });
+
+      // Alamat pertama otomatis menjadi alamat default.
+      const jadikanDefault = input.isDefault || jumlahAlamat === 0;
+
+      // Menghapus status default alamat sebelumnya.
+      if (jadikanDefault) {
+        await nonaktifkanAlamatDefault(transaction, userId);
+      }
+
+      // Menyusun data sesuai model Prisma.
+      const data: Prisma.AddressUncheckedCreateInput = {
+        userId,
+        label: input.label,
+        recipientName: input.recipientName,
+        phone: input.phone,
+        province: input.province,
+        city: input.city,
+        district: input.district ?? null,
+        village: input.village ?? null,
+        postalCode: input.postalCode,
+        addressLine: input.addressLine,
+        deliveryNote: input.deliveryNote ?? null,
+        isDefault: jadikanDefault,
+      };
+
+      return transaction.address.create({
+        data,
+        select: PILIHAN_ALAMAT,
+      });
+    }, OPSI_TRANSAKSI);
+  }
+
+  // Mencari alamat berdasarkan ID dan pemiliknya.
+  cariAlamat(userId: string, addressId: string) {
+    return this.prisma.address.findFirst({
+      where: {
+        id: addressId,
+        userId,
+      },
+      select: {
+        id: true,
+        isDefault: true,
+      },
+    });
+  }
+
+  // Memperbarui alamat milik pengguna.
+  ubahAlamat(userId: string, addressId: string, input: UbahAlamatInput) {
+    return this.prisma.$transaction(async (transaction) => {
+      // Memastikan alamat benar-benar dimiliki pengguna.
+      const alamat = await transaction.address.findFirst({
+        where: {
+          id: addressId,
+          userId,
+        },
+        select: {
+          id: true,
+          isDefault: true,
+        },
+      });
+
+      if (!alamat) {
+        return null;
+      }
+
+      // Jika alamat dijadikan default, nonaktifkan default lain.
+      if (input.isDefault === true) {
+        await nonaktifkanAlamatDefault(transaction, userId);
+      }
+
+      // Menyusun hanya field yang dikirim pengguna.
+      const data = buatDataPerubahanAlamat(input);
+
+      // Mengikat pembaruan dengan ID dan pemilik alamat.
+      const hasilUpdate = await transaction.address.updateMany({
+        where: {
+          id: addressId,
+          userId,
+        },
+        data,
+      });
+
+      if (hasilUpdate.count !== 1) {
+        return null;
+      }
+
+      // Memastikan selalu ada alamat default yang valid.
+      await pulihkanAlamatDefaultJikaDiperlukan(
+        transaction,
+        userId,
+        addressId,
+        alamat,
+        input,
+      );
+
+      // Mengambil data alamat terbaru.
+      return transaction.address.findFirst({
+        where: {
+          id: addressId,
+          userId,
+        },
+        select: PILIHAN_ALAMAT,
+      });
+    }, OPSI_TRANSAKSI);
+  }
+
+  // Menghapus alamat milik pengguna.
+  hapusAlamat(userId: string, addressId: string) {
+    return this.prisma.$transaction(async (transaction) => {
+      // Memeriksa kepemilikan dan status default.
+      const alamat = await transaction.address.findFirst({
+        where: {
+          id: addressId,
+          userId,
+        },
+        select: {
+          id: true,
+          isDefault: true,
+        },
+      });
+
+      if (!alamat) {
+        return null;
+      }
+
+      // Menghapus alamat dengan pemeriksaan kepemilikan.
+      const hasilHapus = await transaction.address.deleteMany({
+        where: {
+          id: addressId,
+          userId,
+        },
+      });
+
+      if (hasilHapus.count !== 1) {
+        return null;
+      }
+
+      // Memilih alamat pengganti jika alamat default dihapus.
+      if (alamat.isDefault) {
+        await aturDefaultSetelahPenghapusan(transaction, userId);
+      }
+
+      return {
+        id: addressId,
+        deleted: true,
+      };
+    }, OPSI_TRANSAKSI);
+  }
+}
+
+export default PenggunaRepository;
+
+
+
+==========================================================================================
+FILE: src/modules/pengguna/pengguna.routes.ts
+==========================================================================================
+import type {
+  FastifyPluginCallback,
+  FastifySchema,
+} from "fastify";
+
+import { AppError } from "../../shared/errors/app-error.js";
+
+import { PenggunaRepository } from "./pengguna.repository.js";
+import { PenggunaService } from "./pengguna.service.js";
+import { PenggunaController } from "./pengguna.controller.js";
+
+// ==========================================================
+// TIPE DOKUMENTASI SWAGGER
+// ==========================================================
+
+// Metadata tambahan untuk dokumentasi Swagger.
+type SchemaDokumentasi = FastifySchema & {
+  tags?: string[];
+  summary?: string;
+  description?: string;
+};
+
+// ==========================================================
+// KONSTANTA DOKUMENTASI
+// ==========================================================
+
+const TAG_PENGGUNA = ["Pengguna"];
+
+// ==========================================================
+// SCHEMA PROFIL PENGGUNA
+// ==========================================================
+
+// GET /users/me
+const schemaAmbilProfil: SchemaDokumentasi = {
+  tags: TAG_PENGGUNA,
+  summary: "Mengambil profil pengguna",
+  description:
+    "Mengambil informasi profil akun pengguna yang sedang login.",
+};
+
+// PATCH /users/me
+const schemaUbahProfil: SchemaDokumentasi = {
+  tags: TAG_PENGGUNA,
+  summary: "Memperbarui profil pengguna",
+  description:
+    "Memperbarui informasi profil akun pengguna yang sedang login.",
+};
+
+// ==========================================================
+// SCHEMA ALAMAT PENGGUNA
+// ==========================================================
+
+// GET /users/me/addresses
+const schemaDaftarAlamat: SchemaDokumentasi = {
+  tags: TAG_PENGGUNA,
+  summary: "Mengambil daftar alamat pengguna",
+  description:
+    "Mengambil seluruh alamat yang dimiliki oleh pengguna yang sedang login.",
+};
+
+// POST /users/me/addresses
+const schemaBuatAlamat: SchemaDokumentasi = {
+  tags: TAG_PENGGUNA,
+  summary: "Menambahkan alamat pengguna",
+  description:
+    "Menambahkan alamat baru ke akun pengguna yang sedang login.",
+};
+
+// Schema parameter ID alamat.
+const schemaParameterAlamat = {
+  type: "object",
+  additionalProperties: false,
+  required: ["addressId"],
+  properties: {
+    addressId: {
+      type: "string",
+      minLength: 1,
+      description: "ID alamat yang akan diakses.",
+    },
+  },
+} as const;
+
+// PATCH /users/me/addresses/:addressId
+const schemaUbahAlamat: SchemaDokumentasi = {
+  tags: TAG_PENGGUNA,
+  summary: "Memperbarui alamat pengguna",
+  description:
+    "Memperbarui informasi alamat berdasarkan ID alamat milik pengguna yang sedang login.",
+  params: schemaParameterAlamat,
+};
+
+// DELETE /users/me/addresses/:addressId
+const schemaHapusAlamat: SchemaDokumentasi = {
+  tags: TAG_PENGGUNA,
+  summary: "Menghapus alamat pengguna",
+  description:
+    "Menghapus alamat berdasarkan ID alamat milik pengguna yang sedang login.",
+  params: schemaParameterAlamat,
+};
+
+// ==========================================================
+// AUTENTIKASI PENGGUNA
+// ==========================================================
+
+// Memastikan pengguna telah login menggunakan Cookie JWT.
+async function verifikasiSesiPengguna(
+  request: Parameters<
+    NonNullable<FastifyPluginCallback>
+  >[0] extends never
+    ? never
+    : import("fastify").FastifyRequest,
+): Promise<void> {
+  try {
+    await request.jwtVerify({
+      onlyCookie: true,
+    });
+  } catch {
+    throw new AppError(
+      "Silakan login untuk mengakses akun.",
+      401,
+      "AUTHENTICATION_REQUIRED",
+    );
+  }
+}
+
+// ==========================================================
+// ROUTE PENGGUNA
+// ==========================================================
+
+// Mendaftarkan seluruh route pengguna.
+const penggunaRoutes: FastifyPluginCallback = (
+  fastify,
+  _options,
+  done,
+) => {
+  // ========================================================
+  // 1. INISIALISASI DEPENDENCY
+  // ========================================================
+
+  // Menginisialisasi repository pengguna.
+  const repository = new PenggunaRepository(fastify.prisma);
+
+  // Menginisialisasi service pengguna.
+  const service = new PenggunaService(repository);
+
+  // Menginisialisasi controller pengguna.
+  const controller = new PenggunaController(service);
+
+  // ========================================================
+  // 2. MIDDLEWARE AUTENTIKASI
+  // ========================================================
+
+  // Seluruh endpoint di dalam plugin wajib memiliki sesi valid.
+  fastify.addHook(
+    "preHandler",
+    verifikasiSesiPengguna,
+  );
+
+  // ========================================================
+  // 3. PROFIL PENGGUNA
+  // ========================================================
+
+  // GET /users/me
+  fastify.get(
+    "/me",
+    {
+      schema: schemaAmbilProfil,
+    },
+    controller.ambilProfil.bind(controller),
+  );
+
+  // PATCH /users/me
+  fastify.patch(
+    "/me",
+    {
+      schema: schemaUbahProfil,
+    },
+    controller.ubahProfil.bind(controller),
+  );
+
+  // ========================================================
+  // 4. DAFTAR ALAMAT PENGGUNA
+  // ========================================================
+
+  // GET /users/me/addresses
+  fastify.get(
+    "/me/addresses",
+    {
+      schema: schemaDaftarAlamat,
+    },
+    controller.daftarAlamat.bind(controller),
+  );
+
+  // ========================================================
+  // 5. MENAMBAHKAN ALAMAT PENGGUNA
+  // ========================================================
+
+  // POST /users/me/addresses
+  fastify.post(
+    "/me/addresses",
+    {
+      schema: schemaBuatAlamat,
+    },
+    controller.buatAlamat.bind(controller),
+  );
+
+  // ========================================================
+  // 6. MEMPERBARUI ALAMAT PENGGUNA
+  // ========================================================
+
+  // PATCH /users/me/addresses/:addressId
+  fastify.patch<{ Params: { addressId: string } }>(
+    "/me/addresses/:addressId",
+    {
+      schema: schemaUbahAlamat,
+    },
+    controller.ubahAlamat.bind(controller),
+  );
+
+  // ========================================================
+  // 7. MENGHAPUS ALAMAT PENGGUNA
+  // ========================================================
+
+  // DELETE /users/me/addresses/:addressId
+  fastify.delete<{ Params: { addressId: string } }>(
+    "/me/addresses/:addressId",
+    {
+      schema: schemaHapusAlamat,
+    },
+    controller.hapusAlamat.bind(controller),
+  );
+
+  // ========================================================
+  // 8. LOG REGISTRASI ROUTE
+  // ========================================================
+
+  fastify.log.info(
+    "Route pengguna berhasil didaftarkan.",
+  );
+
+  done();
+};
+
+export default penggunaRoutes;
+
+
+
+==========================================================================================
+FILE: src/modules/pengguna/pengguna.schema.ts
+==========================================================================================
+import { z } from "zod";
+
+// Validasi nomor telepon.
+const nomorTeleponSchema = z
+  .string()
+  .trim()
+  .min(8, "Nomor telepon minimal 8 karakter.")
+  .max(32, "Nomor telepon terlalu panjang.")
+  .regex(/^[0-9+\-().\s]+$/, "Format nomor telepon tidak valid.");
+
+// Validasi perubahan profil.
+export const ubahProfilSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, "Nama minimal 2 karakter.")
+      .max(120, "Nama maksimal 120 karakter."),
+
+    phone: z.union([nomorTeleponSchema, z.null()]).optional(),
+  })
+  .strict();
+
+// Validasi pembuatan alamat.
+export const buatAlamatSchema = z
+  .object({
+    label: z.string().trim().min(1).max(60),
+
+    recipientName: z.string().trim().min(2).max(120),
+
+    phone: nomorTeleponSchema,
+
+    province: z.string().trim().min(2).max(100),
+
+    city: z.string().trim().min(2).max(100),
+
+    district: z.string().trim().max(100).nullable().optional(),
+
+    village: z.string().trim().max(100).nullable().optional(),
+
+    postalCode: z.string().trim().min(3).max(10),
+
+    addressLine: z.string().trim().min(8).max(500),
+
+    deliveryNote: z.string().trim().max(500).nullable().optional(),
+
+    isDefault: z.boolean().default(false),
+  })
+  .strict();
+
+// Validasi perubahan alamat.
+export const ubahAlamatSchema = z
+  .object({
+    label: z.string().trim().min(1).max(60).optional(),
+
+    recipientName: z.string().trim().min(2).max(120).optional(),
+
+    phone: nomorTeleponSchema.optional(),
+
+    province: z.string().trim().min(2).max(100).optional(),
+
+    city: z.string().trim().min(2).max(100).optional(),
+
+    district: z.string().trim().max(100).nullable().optional(),
+
+    village: z.string().trim().max(100).nullable().optional(),
+
+    postalCode: z.string().trim().min(3).max(10).optional(),
+
+    addressLine: z.string().trim().min(8).max(500).optional(),
+
+    deliveryNote: z.string().trim().max(500).nullable().optional(),
+
+    isDefault: z.boolean().optional(),
+  })
+  .strict()
+  .refine(
+    (data) => Object.keys(data).length > 0,
+    "Minimal satu data harus diubah.",
+  );
+
+// Validasi parameter ID alamat.
+export const idAlamatParamsSchema = z.object({
+  addressId: z.string().trim().min(1).max(30),
+});
+
+// Tipe input hasil inferensi Zod.
+export type UbahProfilInput = z.infer<typeof ubahProfilSchema>;
+
+export type BuatAlamatInput = z.infer<typeof buatAlamatSchema>;
+
+export type UbahAlamatInput = z.infer<typeof ubahAlamatSchema>;
+
+
+
+==========================================================================================
+FILE: src/modules/pengguna/pengguna.service.ts
+==========================================================================================
+import { AppError } from "../../shared/errors/app-error.js";
+
+import type {
+  BuatAlamatInput,
+  UbahAlamatInput,
+  UbahProfilInput,
+} from "./pengguna.schema.js";
+
+import { PenggunaRepository } from "./pengguna.repository.js";
+
+export class PenggunaService {
+  constructor(private readonly repository: PenggunaRepository) {}
+
+  async ambilProfil(userId: string) {
+    const pengguna = await this.repository.ambilProfil(userId);
+
+    if (!pengguna) {
+      throw new AppError("Pengguna tidak ditemukan.", 404, "USER_NOT_FOUND");
+    }
+
+    return pengguna;
+  }
+
+  async ubahProfil(userId: string, input: UbahProfilInput) {
+    const phone = input.phone?.trim();
+
+    if (phone) {
+      const pemilikNomor = await this.repository.cariPemilikNomorTelepon(
+        phone,
+        userId,
+      );
+
+      if (pemilikNomor) {
+        throw new AppError(
+          "Nomor telepon sudah digunakan akun lain.",
+          409,
+          "USER_PHONE_ALREADY_USED",
+        );
+      }
+    }
+
+    return this.repository.ubahProfil(userId, input);
+  }
+
+  async daftarAlamat(userId: string) {
+    return this.repository.daftarAlamat(userId);
+  }
+
+  async buatAlamat(userId: string, input: BuatAlamatInput) {
+    return this.repository.buatAlamat(userId, input);
+  }
+
+  async ubahAlamat(userId: string, addressId: string, input: UbahAlamatInput) {
+    const alamat = await this.repository.ubahAlamat(userId, addressId, input);
+
+    if (!alamat) {
+      throw new AppError("Alamat tidak ditemukan.", 404, "ADDRESS_NOT_FOUND");
+    }
+
+    return alamat;
+  }
+
+  async hapusAlamat(userId: string, addressId: string) {
+    const hasil = await this.repository.hapusAlamat(userId, addressId);
+
+    if (!hasil) {
+      throw new AppError("Alamat tidak ditemukan.", 404, "ADDRESS_NOT_FOUND");
+    }
+
+    return hasil;
+  }
+}
+
